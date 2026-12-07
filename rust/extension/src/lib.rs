@@ -79,6 +79,38 @@ impl DropForgeBridge {
         }
         cues
     }
+    /// Staging exhibit for the manual showcase. Use normal movement and separation
+    /// to settle the four squads before starting the first flag.
+    #[func]
+    fn showcase_formation(&mut self) {
+        let field = &mut self.game.battle;
+        field.quota = 0;
+        let mut rng = Rng::new(19);
+        for (kind, affix) in [
+            (Kind::Ranger, 16),
+            (Kind::Mage, 32),
+            (Kind::Vanguard, 1),
+            (Kind::Knight, 2),
+        ] {
+            for member in 0..4 {
+                let hero = member == 3;
+                field.spawn(
+                    if hero { Kind::Elite } else { kind },
+                    CAMP + 35.,
+                    1.,
+                    &self.game.modules,
+                );
+                let unit = field.units.last_mut().unwrap();
+                unit.tier = if hero { 2 } else { 0 };
+                unit.traits = affix;
+            }
+        }
+        for _ in 0..1000 {
+            field.step(1, &mut rng);
+        }
+        field.next_flag(1);
+        field.step(1, &mut rng);
+    }
     #[func]
     fn replay_step(&mut self) {
         let input = self.pilot.input(&self.game);
@@ -99,8 +131,13 @@ impl DropForgeBridge {
     }
     #[func]
     fn get_table_json(&self) -> GString {
+        let launch = [1., 0.55, 0.75]
+            .into_iter()
+            .enumerate()
+            .map(|(lane, power)| launch_nodes(FEED + vec2(0., 22. * power), lane, power))
+            .collect::<Vec<_>>();
         encode(
-            json!({"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD,"post":POST,"spinner":SPINNER,"saucer":SAUCER,"hinge":HINGE}),
+            json!({"mouth":WIRE_MOUTH,"wire":WIRE,"launch":launch,"arm":GATE_ARM,"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD,"post":POST,"spinner":SPINNER,"saucer":SAUCER,"hinge":HINGE}),
         )
     }
 }

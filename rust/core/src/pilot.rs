@@ -42,7 +42,7 @@ impl Pilot {
     }
     pub fn input(&mut self, g: &Game) -> Input {
         let aim = if self.strategy == Strategy::Skilled {
-            [0.86, 0.55, 0.28][g.flashing]
+            [0.96, 0.55, 0.75][g.flashing]
         } else {
             0.85
         };

@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "dist/web"
-OUTPUT = ROOT / "target/showcase_v05"
+OUTPUT = ROOT / "target/showcase_v06"
 
 
 def main():

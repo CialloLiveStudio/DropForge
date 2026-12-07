@@ -531,3 +531,193 @@ fn archers_walk_to_gate_and_both_fuses_repel_and_stun() {
     g.step(Input::default());
     assert_eq!(g.battle.camp_hp, 15.);
 }
+
+#[test]
+fn test_plunger_launches_into_upper_playfield() {
+    let mut landings = [0; 3];
+    let mut full_velocities = Vec::new();
+    for (index, charge) in [0.55, 0.75, 1.].into_iter().enumerate() {
+        for id in 0..19 {
+            let mut b = Ball::new(id);
+            b.launch(charge);
+            let mut hits = Vec::new();
+            let mut lane_seen = false;
+            let mut bumper_seen = false;
+            for _ in 0..720 {
+                b.step([0.; 3], [0.; 3], false, [false; 3], 0, &mut hits);
+                for h in hits.drain(..) {
+                    match h {
+                        Hit::Lane(i, true) => {
+                            assert!((b.p - LANES[i]).len() < 1.);
+                            landings[index] |= 1 << i;
+                            lane_seen = true;
+                            if index == 2 {
+                                full_velocities.push(b.vel.x.to_bits());
+                            }
+                        }
+                        Hit::Pop(_) => bumper_seen = true,
+                        _ => (),
+                    }
+                }
+                if bumper_seen || b.p.y > 505. {
+                    break;
+                }
+            }
+            assert!(lane_seen && (index != 2 || bumper_seen));
+        }
+    }
+    assert_eq!(landings, [2, 4, 1]);
+    full_velocities.sort_unstable();
+    full_velocities.dedup();
+    assert!(full_velocities.len() >= 3);
+}
+
+#[test]
+fn test_flipper_sightlines_and_angle_spread() {
+    for (side, &pivot) in PIVOTS[..2].iter().enumerate() {
+        let arm = tip(side, 0.) - pivot;
+        let sign = if side == 0 { 1. } else { -1. };
+        let normal = vec2(arm.y * sign, -arm.x * sign) * (1. / arm.len());
+        let mut angles = Vec::new();
+        let mut zones = std::collections::BTreeSet::new();
+        let mut ramps = 0;
+        for ratio in [0.22, 0.38, 0.54, 0.70, 0.86] {
+            let mut b = Ball::new(1);
+            b.free(
+                pivot + arm * ratio + normal * (RADIUS + FLIP_RADIUS + 0.01),
+                vec2(0., 15.),
+            );
+            let mut lift = [0.; 3];
+            let mut hits = Vec::new();
+            let mut crossed = false;
+            for tick in 0..240 {
+                let next = lift_flippers(lift, side == 0 && tick < 35, side == 1 && tick < 35);
+                let prev = b.p;
+                b.step(lift, next, false, [false; 3], 0, &mut hits);
+                lift = next;
+                if tick == 0 {
+                    assert!(hits.contains(&Hit::Flip(side)));
+                    angles.push(b.vel.x.atan2(-b.vel.y).to_degrees());
+                }
+                if side == 1 && tick < 60 && prev.x > 298. && prev.y < 315. {
+                    assert!(b.vel.y < 0., "early rebound at {prev:?}");
+                }
+                if prev.y >= 220. && b.p.y < 220. {
+                    zones.insert((b.p.x / 75.) as u32);
+                    crossed = true;
+                }
+                if hits.contains(&Hit::Ramp) && side == 0 {
+                    ramps += 1;
+                    zones.insert(0);
+                    break;
+                }
+                if crossed && tick >= 60 {
+                    break;
+                }
+            }
+
+            if side == 1 {
+                assert!(
+                    crossed && !hits.iter().any(|h| matches!(h, Hit::Sling(_))),
+                    "right {ratio} ended at {:?} {hits:?}",
+                    b.p
+                );
+            }
+        }
+        assert!((angles[0] - angles[4]).abs() >= 65., "{angles:?}");
+        if side == 0 {
+            assert!(ramps <= 2 && zones.len() >= 3, "{ramps} {zones:?}");
+        }
+    }
+}
+
+#[test]
+fn test_strict_1d_frontline_blocking() {
+    let mut battle = Battle::new(1, 100.);
+    battle.quota = 0;
+    let mods = Modules::default();
+    let mut rng = Rng::new(5);
+    for x in [435., 451.] {
+        battle.spawn(Kind::Knight, x, 1., &mods);
+        let guard = battle.units.last_mut().unwrap();
+        guard.tier = u8::from(x > 440.);
+        guard.atk = 1.;
+    }
+    for i in 0..10 {
+        battle.spawn(
+            if i % 3 == 0 {
+                Kind::Hexer
+            } else {
+                Kind::Berserker
+            },
+            525. + i as f32,
+            3.,
+            &mods,
+        );
+        let enemy = battle.units.last_mut().unwrap();
+        enemy.siege = i % 2 == 0;
+        enemy.speed = 210.;
+    }
+    let mut contacted = false;
+    for _ in 0..1800 {
+        battle.step(1, &mut rng);
+        let Some(front) = battle
+            .units
+            .iter()
+            .filter(|u| u.ally)
+            .map(|u| u.x)
+            .max_by(f32::total_cmp)
+        else {
+            break;
+        };
+        for enemy in battle.units.iter().filter(|u| !u.ally) {
+            assert!(enemy.x >= front - 6.);
+            contacted |= enemy.x - front <= 23.;
+        }
+    }
+    assert!(contacted && battle.units.iter().all(|u| !u.ally));
+}
+
+#[test]
+fn test_allied_formation_no_clumping() {
+    let mut b = Battle::new(1, 100.);
+    b.quota = 0;
+    let mut rng = Rng::new(1);
+    for (kind, affix) in [
+        (Kind::Ranger, 16),
+        (Kind::Mage, 32),
+        (Kind::Vanguard, 1),
+        (Kind::Knight, 2),
+    ] {
+        for i in 0..5 {
+            b.spawn(
+                if i == 4 { Kind::Elite } else { kind },
+                390.,
+                1.,
+                &Modules::default(),
+            );
+            if i == 4 {
+                let u = b.units.last_mut().unwrap();
+                u.tier = 3;
+                u.traits = affix;
+            }
+        }
+    }
+    for _ in 0..1200 {
+        b.step(1, &mut rng);
+    }
+    let mut previous = f32::NEG_INFINITY;
+    let mut means = Vec::new();
+    assert_eq!(b.units.len(), 20);
+    for tier in b.units.as_chunks::<5>().0 {
+        let mut x: Vec<_> = tier.iter().map(|u| u.x).collect();
+        x.sort_by(f32::total_cmp);
+        assert!(
+            x[0] > previous && x.windows(2).all(|pair| pair[1] - pair[0] > 5.),
+            "{x:?}, previous {previous}"
+        );
+        previous = x[4];
+        means.push(x.iter().sum::<f32>() / 5.);
+    }
+    assert!(means[3] - means[0] >= 110.);
+}

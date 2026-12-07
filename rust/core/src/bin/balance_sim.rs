@@ -12,7 +12,7 @@ fn main() {
     for (strategy, name) in [
         (Strategy::NoFlipper, "No-Flipper"),
         (Strategy::BlindSpam, "Blind-Spam"),
-        (Strategy::Skilled, "Skilled-Pinball-V5"),
+        (Strategy::Skilled, "Skilled-Pinball-V6"),
     ] {
         let mut total = [0.; 7];
         let mut softlocks = 0;

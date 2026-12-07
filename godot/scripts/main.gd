@@ -23,14 +23,23 @@ var dragging:=false
 var drag_start:=0.0
 var drag_power:=0.0
 
-func _ready()->void:
-	table=JSON.parse_string(bridge.get_table_json())
+var launch_arcs:Array[PackedVector2Array]=[]
+
+func rail_curve(route:Array)->PackedVector2Array:
 	var curve:=Curve2D.new()
-	var nodes:=PackedVector2Array([Vector2(82,246),Vector2(54,186),Vector2(47,117),Vector2(32,164),Vector2(40,374),Vector2(98,433)])
+	var nodes:=PackedVector2Array()
+	for v in route: nodes.append(Vector2(v.x,v.y))
 	for i in nodes.size():
 		var tangent:=(nodes[mini(i+1,5)]-nodes[maxi(0,i-1)])/6.0
 		curve.add_point(nodes[i],-tangent,tangent)
-	for p in curve.get_baked_points():rail.append(point({"x":p.x,"y":p.y}))
+	var pixels:=PackedVector2Array()
+	for p in curve.get_baked_points():pixels.append(point({"x":p.x,"y":p.y}))
+	return pixels
+
+func _ready()->void:
+	table=JSON.parse_string(bridge.get_table_json())
+	rail=rail_curve(table.wire)
+	for route in table.launch: launch_arcs.append(rail_curve(route))
 	for lane in table.lanes: lane_points.append(point(lane))
 	for d in table.drops: target_points.append(point(d))
 	cabinet.name="StaticCabinetLayer"

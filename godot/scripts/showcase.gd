@@ -1,7 +1,7 @@
 extends SceneTree
 const MAIN = preload("res://scenes/main.tscn")
-const OUTPUT := "res://../target/showcase_v05"
-const FILES := ["01_clean_cabinet_and_trench.png","02_high_contrast_clash.png","03_danger_alarm_shockwave.png","04_flag_pause_persistent_army.png"]
+const OUTPUT := "res://../target/showcase_v06"
+const FILES := ["01_sightline_and_launch_arcs.png","02_layered_formation_trench.png","03_hard_frontline_clash.png","04_flag_upgrade_and_late_wave.png"]
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -18,29 +18,42 @@ static func replay(game:Node) -> void:
 	if not OS.has_feature("web") and DirAccess.make_dir_recursive_absolute(dir)!=OK:
 		tree.quit(1)
 		return
-	var saved:=[false,false,false,false]
+	game.seed_value=19
+	game.restart()
+	game.bridge.showcase_formation()
+	game.refresh()
+	var formation:=await capture(tree,dir,1,0)
+	var saved:=[false,formation,false,false]
 	for seed_index in 128:
 		game.seed_value=19+seed_index
 		game.restart()
 		for frame in range(18000):
-			if int(game.data[1])==1:game.choose(0)
+			if int(game.data[1])==1:
+				var frost:int=game.offers.find(5)
+				game.choose(maxi(0,frost))
 			if int(game.data[1])!=0:break
 			game.bridge.replay_step()
 			game.refresh()
 			var s:PackedFloat32Array=game.data
-			if not saved[0] and frame==12:saved[0]=await capture(tree,dir,0,frame)
+			if not saved[0] and int(s[11])>0 and int(s[24])==1 and s[19]<60:saved[0]=await capture(tree,dir,0,frame)
 			var start:=53+9*int(s[11])
 			var enemies:=0
 			var hero:=false
+			var front:float=0.0
+			var foe:float=800.0
 			var clash:=false
 			for i in int(s[12]):
 				var j:=start+9*i
-				if s[j+3]==0:enemies+=1
+				if s[j+6]>0: continue
+				if s[j+3]==0:
+					enemies+=1
+					foe=minf(foe,s[j])
+				else:
+					front=maxf(front,s[j])
 				hero=hero or s[j+5]>0
 				clash=clash or (s[j+3]==0 and s[j+4]<0.95)
-			if not saved[1] and hero and clash and enemies>=4 and s[12]>=14:saved[1]=await capture(tree,dir,1,frame)
-			if not saved[2] and s[-4]==21:saved[2]=await capture(tree,dir,2,frame)
-			if not saved[3] and hero and int(s[1])==1:saved[3]=await capture(tree,dir,3,frame)
+			if not saved[2] and hero and clash and enemies>=2 and absf(foe-front)<30:saved[2]=await capture(tree,dir,2,frame)
+			if not saved[3] and hero and int(s[1])==1 and int(s[2])>=4:saved[3]=await capture(tree,dir,3,frame)
 			if saved.all(func(ok): return ok):
 				tree.quit(0)
 				return

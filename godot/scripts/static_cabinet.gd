@@ -19,7 +19,7 @@ func _draw()->void:
 	label(14,442,"[D/→] 右摆臂",12)
 	label(14,465,"[SPACE 发球]  按住蓄力",12)
 	label(14,488,"[W 轻推]",12)
-	label(14,526,"DROP FORGE     /     V0.5",11,STEEL)
+	label(14,526,"DROP FORGE     /     V0.6",11,STEEL)
 	label(807,28,"BAY CONTROL",20,MINT)
 	label(807,53,"机台模块",15)
 	for i in 4:
@@ -34,12 +34,10 @@ func _draw()->void:
 	label(807,479,"MULTIBALL",12)
 	label(807,526,"ORBITAL SYSTEMS",11,STEEL)
 	box(256,4,448,386,Color("#0B101A"))
-	for wall in t.walls:
-		draw_line(point(wall[0]),point(wall[1]),STEEL,6)
-		draw_line(point(wall[0]),point(wall[1]),PAPER,2)
 	box(679,100,24,274,INK)
-	line(703,65,703,374,STEEL,3)
-	draw_line(point(t.gate[0]),point(t.gate[1]),GOLD,3)
+	for wall in t.walls: capsule(xy(wall[0]),xy(wall[1]),1.5,PAPER)
+	capsule(xy(t.gate[0]),xy(t.gate[1]),1.,GOLD)
+	for arc in host.launch_arcs:draw_polyline(arc,Color(STEEL,0.55),1)
 	for k in 8:
 		line(682,337-k*3,699,334-k*3,STEEL,1)
 	for v in t.lanes: draw_circle(point(v),4,STEEL)
@@ -56,32 +54,29 @@ func _draw()->void:
 		line(p.x+offset*20,p.y+4,p.x+offset*26,p.y+4,MINT,1)
 	for v in t.pops:
 		p=point(v)
-		var radius:=float([15,13,17][host.installed[0]])*0.9
-		draw_circle(p,radius,COLORS[host.installed[0]])
-		draw_arc(p,radius,0,TAU,20,PAPER,2)
+		capsule(xy(v),xy(v),float([15,13,17][host.installed[0]]),COLORS[host.installed[0]])
 		draw_circle(p,5,INK)
 	p=point(t.ramp)
 	for i in range(1,host.rail.size(),2):
 		draw_line(host.rail[i-1],host.rail[i],Color(MINT,0.25),2)
-	draw_circle(p,7,COLORS[host.installed[1]])
+	draw_line(point(t.mouth[0]),point(t.mouth[1]),COLORS[host.installed[1]],2)
+	draw_circle(p,4,COLORS[host.installed[1]])
 	draw_arc(p,7,0,TAU,16,PAPER,2)
 	label(p.x+10,p.y+4,"WIRE",10,PAPER)
 	p=point(t.saucer)
 	draw_circle(p,12,INK)
 	draw_arc(p,13,0,TAU,24,MINT,2)
 	label(p.x-18,p.y+26,"SAUCER",9,MINT)
-	for v in t.drops:
-		p=point(v)
-		var rect:=Rect2(p-Vector2(7,4),Vector2(14,8))
-		draw_rect(rect,COLORS[host.installed[2]])
-		draw_rect(rect,PAPER,false,2)
 	for tri in t.slings:
 		var verts:=PackedVector2Array()
-		for v in tri: verts.append(point(v))
-		verts[1].y-=float(host.installed[3]-9)*4.8
+		var logical:=PackedVector2Array()
+		for v in tri: logical.append(xy(v))
+		logical[1].y-=float(host.installed[3]-9)*6.0
+		for i in 3:
+			var v:=logical[i]
+			verts.append(point({"x":v.x,"y":v.y}))
+			capsule(v,logical[(i+1)%3],1.,PAPER)
 		draw_colored_polygon(verts,COLORS[host.installed[3]])
-		verts.append(verts[0])
-		draw_polyline(verts,PAPER,2)
 	for k in 5:box(433+k*12,316,8,2,STEEL)
 	for i in 3: label([306,487,651][i],368,["L","FRONT","R"][i],10,MINT)
 	for i in 6: box(178,35+i*7,38,3,STEEL)

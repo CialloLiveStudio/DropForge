@@ -31,3 +31,17 @@ func cabinet_offset(s:PackedFloat32Array)->int:
 	return 53+9*int(s[11])+9*int(s[12])+4*int(s[13])+3*int(s[14])
 func card_rect(i:int)->Rect2:
 	return Rect2(227+i*172,207,162,130)
+
+# Draw a collision capsule in table coordinates before applying the cabinet projection.
+func capsule(a:Vector2,b:Vector2,r:float,color:Color)->void:
+	var vertices:=PackedVector2Array()
+	var heading:=(b-a).angle()
+	for end in 2:
+		var center:=b if end==0 else a
+		for i in 17:
+			var p:=center+Vector2.from_angle(heading+PI*(float(end)-0.5+float(i)/16.0))*r
+			vertices.append(point({"x":p.x,"y":p.y}))
+	draw_colored_polygon(vertices,color)
+
+func xy(v:Dictionary)->Vector2:
+	return Vector2(v.x,v.y)

@@ -49,19 +49,25 @@ impl Vec2 {
 
 // All collision and display geometry uses the same logical pixel coordinates.
 pub const WALLS: &[(Vec2, Vec2)] = &[
-    (vec2(17., 510.), vec2(17., 115.)),
-    (vec2(17., 115.), vec2(40., 72.)),
-    (vec2(40., 72.), vec2(94., 48.)),
-    (vec2(94., 48.), vec2(294., 48.)),
-    (vec2(294., 48.), vec2(342., 69.)),
-    (vec2(342., 69.), vec2(370., 111.)),
-    (vec2(370., 111.), vec2(370., 510.)),
+    (vec2(17., 510.), vec2(17., 286.)),
+    (vec2(17., 286.), vec2(29., 252.)),
+    (vec2(29., 252.), vec2(25., 168.)),
+    (vec2(405., 124.), vec2(405., 510.)),
+    (vec2(25., 168.), vec2(43., 86.)),
+    (vec2(43., 86.), vec2(104., 48.)),
+    (vec2(104., 48.), vec2(294., 48.)),
+    (vec2(294., 48.), vec2(349., 48.)),
+    (vec2(349., 48.), vec2(370., 56.)),
+    (vec2(370., 56.), vec2(392., 76.)),
+    (vec2(392., 76.), vec2(405., 105.)),
+    (vec2(405., 105.), vec2(405., 124.)),
+    (vec2(370., 135.), vec2(370., 510.)),
     (vec2(53., 423.), vec2(105., 449.)),
     (vec2(330., 423.), vec2(273., 449.)),
 ];
 pub const SLINGS: [[Vec2; 3]; 2] = [
-    [vec2(69., 348.), vec2(82., 397.), vec2(124., 418.)],
-    [vec2(318., 348.), vec2(303., 397.), vec2(261., 418.)],
+    [vec2(50., 346.), vec2(62., 390.), vec2(93., 406.)],
+    [vec2(338., 346.), vec2(325., 390.), vec2(292., 406.)],
 ];
 pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(193., 217.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
@@ -69,25 +75,49 @@ pub const DROPS: [Vec2; 3] = [vec2(174., 270.), vec2(193., 275.), vec2(212., 270
 pub const SPINNER: Vec2 = vec2(44., 254.);
 pub const SAUCER: Vec2 = vec2(276., 213.);
 pub const POST: Vec2 = vec2(190., 490.);
-pub const HINGE: Vec2 = vec2(353., 177.);
+pub const HINGE: Vec2 = vec2(357., 161.);
+pub const GATE_ARM: [f32; 3] = [20., 0.45, 1.48];
 pub fn gate_tip(open: f32) -> Vec2 {
-    let angle = 0.45 + open * 1.48;
-    HINGE + vec2(-angle.cos(), angle.sin()) * 34.
+    let angle = GATE_ARM[1] + open * GATE_ARM[2];
+    HINGE + vec2(-angle.cos(), angle.sin()) * GATE_ARM[0]
 }
 pub const POD: Vec2 = vec2(265., 137.);
 pub const LOCK: Vec2 = vec2(340., 138.);
-pub const RAMP: Vec2 = vec2(82., 246.);
+pub const RAMP: Vec2 = vec2(65., 241.);
+pub const WIRE_MOUTH: [Vec2; 2] = [
+    vec2(RAMP.x - 14., RAMP.y + 3.),
+    vec2(RAMP.x + 14., RAMP.y - 3.),
+];
+pub const WIRE: [Vec2; 6] = [
+    RAMP,
+    vec2(54., 186.),
+    vec2(47., 117.),
+    vec2(32., 164.),
+    vec2(40., 374.),
+    vec2(98., 433.),
+];
+pub fn launch_nodes(start: Vec2, lane: usize, compression: f32) -> [Vec2; 6] {
+    let mouth = LANES[lane];
+    [
+        start,
+        vec2(392., 300. - 90. * compression),
+        vec2(390., 111.),
+        vec2(351., 62.),
+        vec2(mouth.x + 32., 62.),
+        mouth,
+    ]
+}
 pub const ORBIT: Vec2 = vec2(323., 202.);
 pub const GATE: [Vec2; 2] = [vec2(370., 135.), vec2(405., 124.)];
 pub const FEED: Vec2 = vec2(392., 458.);
-pub const PIVOTS: [Vec2; 3] = [vec2(105., 449.), vec2(273., 449.), vec2(321., 298.)];
+pub const PIVOTS: [Vec2; 3] = [vec2(105., 449.), vec2(273., 449.), vec2(367., 301.)];
 const LENGTH: [f32; 3] = [78.8, 78.8, 54.];
 pub const FLIP_RADIUS: f32 = 5.5;
 pub fn lift_flippers(old: [f32; 3], left: bool, right: bool) -> [f32; 3] {
     std::array::from_fn(|i| {
         (old[i]
             + if [left, right, right][i] {
-                0.095
+                0.052
             } else {
                 -0.067
             })
@@ -214,9 +244,9 @@ impl Ball {
     }
     pub fn launch(&mut self, power: f32) {
         self.compression = power.clamp(0., 1.);
-        self.launch_lane = if power < 0.39 {
+        self.launch_lane = if (0.65..0.88).contains(&power) || power < 0.39 {
             2
-        } else if power < 0.73 {
+        } else if power < 0.65 {
             1
         } else {
             0
@@ -260,31 +290,15 @@ impl Ball {
             return;
         }
         let (nodes, ticks) = match self.mode {
-            Mode::Launch => {
-                let lane = LANES[self.launch_lane];
-                (
-                    [
-                        self.start,
-                        vec2(392., 300. - 90. * self.compression),
-                        vec2(390., 111.),
-                        vec2(351., 62.),
-                        vec2(lane.x + 32., 62.),
-                        lane,
-                    ],
-                    164,
-                )
-            }
-            Mode::Ramp => (
-                [
-                    self.start,
-                    vec2(54., 186.),
-                    vec2(47., 117.),
-                    vec2(32., 164.),
-                    vec2(40., 374.),
-                    vec2(98., 433.),
-                ],
-                260,
+            Mode::Launch => (
+                launch_nodes(self.start, self.launch_lane, self.compression),
+                (190. - 50. * self.compression) as u16,
             ),
+            Mode::Ramp => {
+                let mut path = WIRE;
+                path[0] = self.start;
+                (path, 260)
+            }
             Mode::LeftOrbit => (
                 [
                     self.start,
@@ -334,6 +348,11 @@ impl Ball {
             }
             if self.mode == Mode::Launch {
                 hits.push(Hit::Lane(self.launch_lane, true));
+                let phase = (self.id.wrapping_mul(37) % 19) as f32 - 9.;
+                self.vel = vec2(
+                    [22., -42., -24.][self.launch_lane] + phase,
+                    95. + 85. * self.compression,
+                );
             }
             self.free(self.p, self.vel);
         }
@@ -450,7 +469,12 @@ impl Ball {
                 self.track(Mode::LeftOrbit);
                 break;
             }
-            if crosses(prev, self.p, RAMP, 35., true) && self.vel.y < -480. {
+            // The rail lip is pitched toward an early left shot. Cross its front face.
+            let lip_y = |p: Vec2| vec2(p.x, p.y + (p.x - RAMP.x) * 3. / 14.);
+            if crosses(lip_y(prev), lip_y(self.p), RAMP, 14., true)
+                && self.vel.y < -250.
+                && self.vel.x <= -0.18 * self.vel.y
+            {
                 self.track(Mode::Ramp);
                 hits.push(Hit::Ramp);
                 break;
@@ -499,6 +523,25 @@ impl Ball {
                     restitution = if omega.abs() < 0.1 { 0.14 } else { 0.83 };
                     if new[i] > old[i] && surface_v.len() > 85. {
                         hits.push(Hit::Flip(i));
+                        if best.normal.y < -0.4 {
+                            let radius =
+                                (self.p - best.normal * (RADIUS + FLIP_RADIUS) - PIVOTS[i]).len();
+                            let ratio = (radius / LENGTH[i]).clamp(0., 1.);
+                            let side = if i == 0 { 1. } else { -1. };
+                            let clearance = if i == 1 {
+                                ((ratio - 0.54).abs() * 50.).min(8.)
+                            } else {
+                                0.
+                            };
+                            let angle = ((ratio - 0.22) * 106. - 12. - clearance + new[i] * 4.)
+                                .to_radians()
+                                * side;
+                            // The short lever near the pivot transfers less rubber velocity.
+                            let leverage = (ratio / 0.22).min(1.);
+                            let speed = (160. + 1740. * ratio).min(1500.) * leverage * leverage;
+                            self.vel = vec2(angle.sin(), -angle.cos()) * speed;
+                            continue;
+                        }
                     }
                 }
                 Surface::Sling => {

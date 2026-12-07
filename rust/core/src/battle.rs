@@ -111,6 +111,20 @@ pub struct Unit {
     volley: u8,
     venom: u8,
 }
+impl Unit {
+    // Combat roles are independent of hero quality and inherited aura buffs.
+    fn formation(&self) -> (f32, f32) {
+        match self.kind {
+            Archer | Ranger => (290., 195.),
+            Mage | Hexer => (355., 115.),
+            Guard | Troll | Knight | Golem | Paladin | Warden => (464., 25.),
+            Elite if self.traits & 16 != 0 => (290., 195.),
+            Elite if self.traits & (2 | 256) != 0 => (464., 25.),
+            Elite if self.traits & (4 | 32 | 64) != 0 => (355., 115.),
+            _ => (417., 45.),
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Shot {
     pub from: f32,
@@ -293,20 +307,21 @@ impl Battle {
                 roster[self.spawned % roster.len()]
             };
             let scale = if k == Troll {
-                8.
+                120.
             } else {
-                1.55 + 0.20 * wave as f32
+                (1.55 + 0.24 * wave as f32) * 2.1
             };
             self.spawn(k, OUTPOST, scale, &Modules::default());
-            // Siege rams charge the gate through the line. Their crew has a single strike.
+            // Siege crews engage defenders and expend their ram at the gate.
             if self.spawned % 10 == 7 {
                 let ram = self.units.last_mut().unwrap();
                 ram.kind = Guard;
                 ram.siege = true;
-                ram.max_hp = 16000. + 1500. * wave as f32;
+                ram.max_hp = 1960. + 420. * wave as f32;
                 ram.hp = ram.max_hp;
                 ram.speed = 115.;
-                ram.atk = 21.5;
+                ram.atk = 35.;
+                ram.period = 35;
             }
             self.spawned += 1;
             let interval = if self.spawned < self.quota * 3 / 4 {
@@ -416,7 +431,8 @@ impl Battle {
                 }
             }
         }
-        self.danger = self.camp_hp < old_hp
+        self.danger = self.camp_hp <= 35.
+            || self.camp_hp < old_hp
             || self.shock > 0
             || self
                 .units
@@ -432,56 +448,57 @@ impl Battle {
         self.remaining = self.quota - self.spawned + self.units.iter().filter(|u| !u.ally).count();
     }
     fn act(&mut self, i: usize) {
-        let u = &self.units[i];
-        if u.rally {
-            let dest = 380. + (u.id % 81) as f32;
-            if self.elapsed <= 300 && (dest - u.x).abs() > 2. {
-                self.units[i].x += (dest - u.x).clamp(-1.5, 1.5);
-                return;
-            }
-            self.units[i].rally = false;
-        }
+        // Survivors re-form at their role's staging line between flags. A nearby
+        // opponent immediately interrupts the rally, including on the first tick.
+        let rally = self.units[i].rally && self.elapsed <= 300;
         let u = &self.units[i];
         if u.ally && u.cooldown == 0 {
             for (hp, x) in self.crates.iter_mut().zip(CRATES) {
-                if *hp > 0. && (x - u.x).abs() <= u.kind.stats().range {
+                if *hp > 0. && (x - u.x).abs() <= u.formation().1 {
                     *hp -= u.atk;
                     self.units[i].cooldown = u.period;
                     return;
                 }
             }
         }
+        let (stage, reach) = u.formation();
         let separation = self
             .units
             .iter()
-            .filter(|t| t.id != u.id && t.ally == u.ally && t.fall == 0 && (t.x - u.x).abs() < 9.)
+            .filter(|t| {
+                t.id != u.id
+                    && t.ally == u.ally
+                    && t.hp > 0.
+                    && t.fall == 0
+                    && (t.x - u.x).abs() < 17.
+                    && t.formation().0 == stage
+            })
             .map(|t| {
-                if (u.x, u.id) < (t.x, t.id) {
-                    -0.13
-                } else {
-                    0.13
-                }
+                let gap = if t.tier > 0 || u.tier > 0 { 17. } else { 12. };
+                let sign = if (u.x, u.id) < (t.x, t.id) { -1. } else { 1. };
+                sign * (gap - (t.x - u.x).abs()).max(0.) * 0.09
             })
             .sum::<f32>()
-            .clamp(-0.48, 0.48);
-        self.units[i].x = (self.units[i].x + separation).clamp(CAMP, OUTPOST);
-        let u = &self.units[i];
+            .clamp(-1., 1.);
         let target = self
             .units
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.ally != u.ally && t.hp > 0. && t.fall == 0)
+            .filter(|(_, t)| {
+                t.ally != u.ally
+                    && t.hp > 0.
+                    && t.fall == 0
+                    && (u.ally || t.x <= u.x + 22.)
+                    && (!rally || (t.x - u.x).abs() <= reach + 22.)
+            })
             .min_by(|(_, a), (_, b)| (a.x - u.x).abs().total_cmp(&(b.x - u.x).abs()))
-            .map(|(j, _)| j)
-            .filter(|_| !u.siege);
+            .map(|(j, _)| j);
         let x = u.x;
         let k = u.kind;
         let ally = u.ally;
-        let dest = target.map(|j| self.units[j].x).unwrap_or(if ally {
-            380. + (u.id % 81) as f32
-        } else {
-            CAMP
-        });
+        let dest = target
+            .map(|j| self.units[j].x)
+            .unwrap_or(if ally { stage } else { CAMP });
         let affix = u.traits | u.aura;
         let strength = if u.tier >= 4 {
             3.
@@ -490,18 +507,34 @@ impl Battle {
         } else {
             1.
         };
-        let range = if affix & 16 != 0 {
-            135.
+        let range = if ally {
+            reach
         } else {
-            k.stats().range
-        } * u.quality;
+            k.stats().range.max(22.)
+        };
         let banner = if ally {
             1. + self.banner as f32 * 0.03
         } else {
             1.
         };
-        let range = if target.is_none() { 5. } else { range };
-        if (dest - x).abs() > range {
+
+        let goal = if ally {
+            target
+                .map_or(stage, |_| {
+                    if dest >= x {
+                        dest - range + 1.
+                    } else {
+                        dest + range - 1.
+                    }
+                })
+                .clamp(CAMP, OUTPOST)
+        } else if target.is_some() {
+            dest + range - 1.
+        } else {
+            CAMP
+        };
+        let engaged = target.is_some() && (dest - x).abs() <= range;
+        if !engaged && (goal - x).abs() > 0.5 || ally && engaged && dest >= x && x > goal + 1. {
             let speed = u.speed
                 * u.quality
                 * (if u.frenzy > 0 || affix & 2048 != 0 {
@@ -517,10 +550,27 @@ impl Battle {
                 })
                 * (if u.shield > 0 { 1.4 } else { 1. })
                 / 60.;
-            self.units[i].x += (dest - x).clamp(-speed, speed);
-            return;
+            let movement = if ally && target.is_none() {
+                ((goal - x) * 0.018).clamp(-speed, speed)
+            } else {
+                (goal - x).clamp(-speed, speed)
+            };
+            let proposed = x + movement + separation;
+            self.units[i].x = if !ally && target.is_some() && dest <= x {
+                proposed.max(dest + range - 1.)
+            } else {
+                proposed
+            }
+            .clamp(CAMP, OUTPOST);
+            if !engaged {
+                return;
+            }
+        } else if ally && separation != 0. {
+            self.units[i].x = (x + separation).clamp(CAMP, OUTPOST);
         }
-        if ally && target.is_none() {
+        self.units[i].rally = rally && target.is_none() && (stage - x).abs() > 2.;
+        let u = &self.units[i];
+        if ally && !engaged {
             return;
         }
         if u.cooldown > 0 {

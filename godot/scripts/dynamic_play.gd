@@ -56,7 +56,10 @@ func _draw()->void:
 	for i in 3:
 		var a:=Vector2(s[j],s[j+1])
 		var b:=Vector2(s[j+2],s[j+3])
-		draw_line(a,b,ORANGE,8)
+		var origin:=Vector2(678,4)
+		var scale_xy:=Vector2(1.18,0.805)
+		var offset:=Vector2(370,48)
+		capsule((a-origin)/scale_xy+offset,(b-origin)/scale_xy+offset,5.5,ORANGE)
 		draw_circle(a,5,alarm if s[-3]>0 else PAPER)
 		j+=4
 	for i in 4:
@@ -67,7 +70,7 @@ func _draw()->void:
 			if s[j+1]>=13:
 				match i:
 					0:
-						for v in host.table.pops:draw_circle(point(v),[15,13,17][int(s[j])]*0.9,Color.WHITE)
+						for v in host.table.pops:capsule(xy(v),xy(v),float([15,13,17][int(s[j])]),Color.WHITE)
 					1:draw_circle(point(host.table.ramp),8,Color.WHITE)
 					2:
 						for v in host.target_points:draw_rect(Rect2(v-Vector2(6,3),Vector2(12,6)),Color.WHITE)
@@ -75,13 +78,17 @@ func _draw()->void:
 						for tri in host.table.slings:
 							var shape:=PackedVector2Array()
 							for v in tri:shape.append(point(v))
-							shape[1].y-=(host.installed[3]-9)*4.8
+							shape[1].y-=(host.installed[3]-9)*6.0*0.805
 							draw_colored_polygon(shape,Color.WHITE)
 		if i==3:
 			for k in int(s[j+2]/20):box(433+k*12,316,8,2,GOLD)
 		if i==2:
 			for k in 3:
-				if int(s[j+3])&(1<<k): draw_circle(host.target_points[k],3,MINT)
+				if int(s[j+3])&(1<<k): draw_circle(host.target_points[k],2,STEEL)
+				else:
+					var center:=xy(host.table.drops[k])
+					var half:=Vector2(5+int(s[j])%3,4)
+					capsule(center-half,center+half,2.,COLORS[int(s[j])])
 		j+=6
 	for k in 3:
 		if int(s[-1])&(1<<k):draw_circle(host.lane_points[k],4,MINT)
@@ -92,11 +99,15 @@ func _draw()->void:
 	draw_line(hub-blade.rotated(PI/2)*0.65,hub+blade.rotated(PI/2)*0.65,ORANGE,3)
 	draw_circle(hub,3,PAPER)
 	var hinge:=point(host.table.hinge)
-	var angle:=0.45+s[cabinet+2]*1.48
-	draw_line(hinge,hinge+Vector2(-cos(angle)*40,sin(angle)*27),PAPER,4)
+	var arm:Array=host.table.arm
+	var angle:=float(arm[1])+s[cabinet+2]*float(arm[2])
+	var base:=xy(host.table.hinge)
+	capsule(base,base+Vector2(-cos(angle),sin(angle))*float(arm[0]),2.,PAPER)
 	draw_circle(hinge,4,MINT if s[7]>0 else ORANGE)
 	var post:=point(host.table.post)
-	draw_circle(post,7,GOLD if s[cabinet+3]>0 else STEEL)
+	if s[cabinet+3]>0:
+		capsule(xy(host.table.post),xy(host.table.post),8.,GOLD)
+	else:draw_circle(post,3,STEEL)
 	if s[cabinet+3]>0:draw_arc(post,10,-PI/2,-PI/2+TAU*s[cabinet+3]/600,28,MINT,2)
 	line(274,337,285,329,MINT if s[cabinet+4]>0 else STEEL,3)
 	for i in int(s[11]):
