@@ -45,16 +45,17 @@ func _draw()->void:
 	var s:PackedFloat32Array=host.data
 	var j:=17
 	var armed:=false
+	var cabinet:=cabinet_offset(s)
 	for i in int(s[11]):
 		var pos:=Vector2(s[j+1],s[j+2])
 		var tier:=int(s[j+3])
 		armed=armed or tier>=2
 		var tail:PackedVector2Array=tails.get(int(s[j]),PackedVector2Array())
 		if tail.size()>1: draw_polyline(tail,STEEL,2)
-		draw_circle(pos,3.2+tier,MINT if s[j+7]==6 else PAPER)
+		draw_circle(pos,3.2+tier,MINT if s[cabinet+15+3*i]>0 else AMMO_COLORS[int(s[cabinet+14+3*i])])
 		draw_arc(pos,3.2+tier,0,TAU,20,TIERS[tier-1],2)
 		j+=9
-	if armed: draw_arc(Vector2(463,79),18+sin(s[0]*0.14)*2,0,TAU,28,GOLD,2)
+	if armed: draw_arc(point(host.table.pod),18+sin(s[0]*0.14)*2,0,TAU,28,GOLD,2)
 	for i in 3:
 		var a:=Vector2(s[j],s[j+1])
 		var b:=Vector2(s[j+2],s[j+3])
@@ -74,6 +75,42 @@ func _draw()->void:
 	for k in 3:
 		if int(s[-1])&(1<<k):draw_circle(host.lane_points[k],4,MINT)
 		elif int(s[16])==k:draw_arc(host.lane_points[k],6,0,TAU,16,GOLD,1)
+	var blade:=Vector2.from_angle(s[cabinet])*13
+	var hub:=point(host.table.spinner)
+	draw_line(hub-blade,hub+blade,GOLD,3)
+	draw_line(hub-blade.rotated(PI/2)*0.65,hub+blade.rotated(PI/2)*0.65,ORANGE,3)
+	draw_circle(hub,3,PAPER)
+	var hinge:=point(host.table.hinge)
+	var angle:=0.45+s[cabinet+2]*1.48
+	draw_line(hinge,hinge+Vector2(-cos(angle)*40,sin(angle)*27),PAPER,4)
+	draw_circle(hinge,4,MINT if s[7]>0 else ORANGE)
+	var post:=point(host.table.post)
+	draw_circle(post,7,GOLD if s[cabinet+3]>0 else STEEL)
+	if s[cabinet+3]>0:draw_arc(post,10,-PI/2,-PI/2+TAU*s[cabinet+3]/600,28,MINT,2)
+	line(274,337,285,329,MINT if s[cabinet+4]>0 else STEEL,3)
+	for i in int(s[11]):
+		var hold:=s[cabinet+16+3*i]
+		if hold>=0:draw_arc(point(host.table.saucer),16,-PI/2,-PI/2+hold*TAU,24,GOLD,2)
+	for i in 2:
+		if (int(s[cabinet+6])&(1<<i))==0:
+			var cx:float=225+510*[0.45,0.75][i]
+			box(cx-7,480,14,14,GOLD)
+			line(cx-6,481,cx+6,493,INK,2)
+	var orb:=cabinet+14+3*int(s[11])
+	for k in int(s[orb]):
+		var n:=orb+1+3*k
+		var t:=s[n+1]/54.0
+		var pos:=Vector2(s[n],482).lerp(Vector2(692,350),t)-Vector2(0,38*sin(PI*t))
+		draw_circle(pos,5,ORANGE)
+		draw_circle(pos,3,GOLD)
+	var ember:=orb+1+3*int(s[orb])
+	for i in int(s[ember]):
+		var n:=ember+1+i*3
+		var y:=lerpf(s[n+1],493,pow(s[n+2]/20,1.5))
+		line(s[n],y-9,s[n],y,ORANGE,3)
+		draw_circle(Vector2(s[n],y),3,GOLD)
+	var status:=ember+1+3*int(s[ember])
+	if s[-3]>0:line(278,338,300,264,MINT,2)
 	for i in int(s[12]):
 		var x:=s[j]
 		var y:=s[j+1]
@@ -93,6 +130,9 @@ func _draw()->void:
 		else: line(x+2,y-5,x+7,y-8,INK,2)
 		box(x-w,y-15,2*w*clampf(s[j+4],0,1),2,MINT if ally else ORANGE)
 		if tier: draw_arc(Vector2(x,y-8),10,-PI,0,14,TIERS[tier-1],2)
+		if s[status+2*i]>0:
+			draw_arc(Vector2(x,y-6),14,-PI/2,-PI/2+TAU*s[status+2*i]/300,24,GOLD,2)
+		if s[status+2*i+1]>0:draw_arc(Vector2(x,y),22,PI,TAU,24,ORANGE,1)
 		if s[j+8]>0: box(x-2,y-19,4,2,GOLD)
 		j+=9
 	for i in int(s[13]):

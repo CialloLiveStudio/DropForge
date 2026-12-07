@@ -68,8 +68,16 @@ pub const SLINGS: [[Vec2; 3]; 2] = [
 pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(193., 217.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
 pub const DROPS: [Vec2; 3] = [vec2(71., 286.), vec2(87., 301.), vec2(103., 316.)];
-pub const POD: Vec2 = vec2(193., 139.);
-pub const LOCK: Vec2 = vec2(77., 153.);
+pub const SPINNER: Vec2 = vec2(44., 254.);
+pub const SAUCER: Vec2 = vec2(276., 213.);
+pub const POST: Vec2 = vec2(190., 490.);
+pub const HINGE: Vec2 = vec2(353., 177.);
+pub fn gate_tip(open: f32) -> Vec2 {
+    let angle = 0.45 + open * 1.48;
+    HINGE + vec2(-angle.cos(), angle.sin()) * 34.
+}
+pub const POD: Vec2 = vec2(265., 137.);
+pub const LOCK: Vec2 = vec2(340., 138.);
 pub const RAMP: Vec2 = vec2(82., 246.);
 pub const ORBIT: Vec2 = vec2(323., 202.);
 pub const GATE: [Vec2; 2] = [vec2(370., 135.), vec2(405., 124.)];
@@ -103,6 +111,17 @@ pub enum Mode {
     Orbit,
     Lock,
     Furnace,
+    Saucer,
+    LeftOrbit,
+    Divert,
+    Deployed,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Ammo {
+    #[default]
+    Standard,
+    Gold,
+    Flame,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
@@ -114,6 +133,10 @@ pub enum Hit {
     Lock,
     Sling(Vec2),
     Flip(usize),
+    Spinner(f32),
+    SaucerReward,
+    PostSave,
+    Kickback,
     Meteor,
     Eject,
 }
@@ -136,7 +159,12 @@ pub struct Ball {
     pub p: Vec2,
     pub vel: Vec2,
     pub mode: Mode,
-    timer: u16,
+    pub timer: u16,
+    pub ammo: Ammo,
+    approaching_gate: bool,
+    pub post: bool,
+    pub kicker: bool,
+    pub gate_angle: f32,
     launch_lane: usize,
     compression: f32,
     start: Vec2,
@@ -157,6 +185,11 @@ impl Ball {
             vel: Vec2::default(),
             mode: Mode::Ready,
             timer: 0,
+            ammo: Ammo::Standard,
+            approaching_gate: false,
+            post: false,
+            kicker: false,
+            gate_angle: 0.,
             launch_lane: 0,
             compression: 0.,
             start: FEED,
@@ -193,6 +226,7 @@ impl Ball {
         self.track(Mode::Launch);
     }
     fn track(&mut self, mode: Mode) {
+        self.approaching_gate = false;
         self.mode = mode;
         self.timer = 0;
         self.start = self.p;
@@ -204,13 +238,20 @@ impl Ball {
         self.track(Mode::Free);
     }
     fn guided(&mut self, hits: &mut Vec<Hit>) {
-        if self.mode == Mode::Ready {
+        if matches!(self.mode, Mode::Ready | Mode::Deployed) {
             return;
         }
         self.timer += 1;
         if self.mode == Mode::Furnace {
             if self.timer >= 132 {
                 self.free(self.p + vec2(13., -21.), vec2(405., -660.));
+            }
+            return;
+        }
+        if self.mode == Mode::Saucer {
+            if self.timer >= 192 {
+                self.free(SAUCER + vec2(-20., -6.), vec2(-220., -300.));
+                hits.push(Hit::SaucerReward);
             }
             return;
         }
@@ -246,6 +287,28 @@ impl Ball {
                 ],
                 260,
             ),
+            Mode::LeftOrbit => (
+                [
+                    self.start,
+                    vec2(32., 185.),
+                    vec2(42., 100.),
+                    vec2(96., 66.),
+                    vec2(142., 66.),
+                    LANES[0],
+                ],
+                155,
+            ),
+            Mode::Divert => (
+                [
+                    self.start,
+                    HINGE + vec2(-16., 14.),
+                    HINGE + vec2(-15., 0.),
+                    vec2(336., 163.),
+                    vec2(338., 151.),
+                    LOCK,
+                ],
+                50,
+            ),
             Mode::Orbit => (
                 [
                     self.start,
@@ -263,6 +326,14 @@ impl Ball {
         self.p = spline(&nodes, self.timer as f32 / ticks as f32);
         self.vel = (self.p - prev) * (1. / DT);
         if self.timer >= ticks {
+            if self.mode == Mode::Divert {
+                self.track(Mode::Lock);
+                self.vel = Vec2::default();
+                return;
+            }
+            if self.mode == Mode::LeftOrbit {
+                hits.push(Hit::Lane(0, false));
+            }
             if self.mode == Mode::Launch {
                 hits.push(Hit::Lane(self.launch_lane, true));
             }
@@ -297,6 +368,17 @@ impl Ball {
             let mut best = Contact::default();
             if self.vel.y > 0. && self.p.x > 370. {
                 best.segment(self.p, motion, GATE[0], GATE[1], RADIUS + 1., Surface::Wall);
+            }
+            best.segment(
+                self.p,
+                motion,
+                HINGE,
+                gate_tip(self.gate_angle),
+                RADIUS + 2.,
+                Surface::Diverter,
+            );
+            if self.post {
+                best.segment(self.p, motion, POST, POST, RADIUS + 8., Surface::Post);
             }
             for &(a, b) in WALLS {
                 best.segment(self.p, motion, a, b, RADIUS + 1.5, Surface::Wall);
@@ -354,14 +436,29 @@ impl Ball {
                 hits.push(Hit::Meteor);
                 break;
             }
-            if lock_lit && distance_to_segment(LOCK, prev, self.p).len() < 14. {
-                self.p = LOCK;
+            if distance_to_segment(SAUCER, prev, self.p).len() < 13. {
+                self.p = SAUCER;
                 self.vel = Vec2::default();
-                self.track(Mode::Lock);
-                hits.push(Hit::Lock);
+                self.track(Mode::Saucer);
+                break;
+            }
+            if self.kicker && self.p.x < 49. && crosses(prev, self.p, vec2(32., 465.), 24., false) {
+                self.vel = vec2(145., -720.);
+                hits.push(Hit::Kickback);
+                break;
+            }
+            if crosses(prev, self.p, SPINNER, 21., true) && self.vel.y < -180. {
+                hits.push(Hit::Spinner(self.vel.len()));
+                self.track(Mode::LeftOrbit);
+                break;
+            }
+            if crosses(prev, self.p, RAMP, 31., true) && self.vel.y < -480. {
+                self.track(Mode::Ramp);
+                hits.push(Hit::Ramp);
                 break;
             }
             if self.hardware[1] != 0
+                && self.vel.y >= -480.
                 && self.hit_delay == 0
                 && distance_to_segment(RAMP, prev, self.p).len() < 18.
             {
@@ -373,15 +470,10 @@ impl Ball {
                 hits.push(Hit::Ramp);
                 break;
             }
-            if self.hardware[1] == 0 && crosses(prev, self.p, RAMP, 37., true) && self.vel.y < -480.
-            {
-                self.track(Mode::Ramp);
-                hits.push(Hit::Ramp);
-                break;
-            }
             if crosses(prev, self.p, ORBIT, 38., true) && self.vel.y < -110. {
-                self.track(Mode::Orbit);
-                hits.push(Hit::Orbit);
+                self.approaching_gate = true;
+                let midpoint = (HINGE + gate_tip(self.gate_angle)) * 0.5;
+                self.vel = (midpoint - self.p).unit() * self.vel.len().max(320.);
                 break;
             }
             if best.t > 1. {
@@ -427,7 +519,23 @@ impl Ball {
                     restitution = 0.92;
                 }
                 Surface::Drop(i) => hits.push(Hit::Drop(i)),
-                Surface::Wall => {}
+                Surface::Post => {
+                    if self.vel.dot(best.normal) < 0. {
+                        hits.push(Hit::PostSave);
+                        surface_v = best.normal * 105.;
+                    }
+                }
+                Surface::Diverter if self.approaching_gate => {
+                    if lock_lit {
+                        self.track(Mode::Divert);
+                        hits.push(Hit::Lock);
+                    } else {
+                        self.track(Mode::Orbit);
+                        hits.push(Hit::Orbit);
+                    }
+                    break;
+                }
+                Surface::Diverter | Surface::Wall => {}
             }
             let inward = (self.vel - surface_v).dot(best.normal).min(0.);
             self.vel = self.vel - best.normal * ((1. + restitution) * inward);
@@ -471,6 +579,8 @@ pub fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
 }
 #[derive(Clone, Copy)]
 enum Surface {
+    Post,
+    Diverter,
     Wall,
     Pop(usize),
     Flip(usize),

@@ -147,6 +147,8 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                                 27.
                             }
                         }
+                        Hit::SaucerReward => 35.,
+                        Hit::Spinner(_) => 50.,
                         Hit::Meteor => 160.,
                         Hit::Lock => 90.,
                         Hit::Pop(_) => 3.,

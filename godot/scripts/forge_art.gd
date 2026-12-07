@@ -24,6 +24,10 @@ func box(x:float,y:float,w:float,h:float,c:Color)->void:
 func line(x:float,y:float,xx:float,yy:float,c:Color,w:float=1)->void:
 	draw_line(Vector2(x,y),Vector2(xx,yy),c,w)
 func point(v:Dictionary)->Vector2:
-	return Vector2(300+(float(v.x)-12)*0.9,6+(float(v.y)-48)*0.8)
+	return Vector2(678+(float(v.x)-370)*(0.65 if v.x>370 else 1.18),4+(float(v.y)-48)*0.805)
+const AMMO_COLORS := [PAPER,GOLD,ORANGE]
+const AMMO_NAMES := ["铁","金","焰"]
+func cabinet_offset(s:PackedFloat32Array)->int:
+	return 53+9*int(s[11])+9*int(s[12])+4*int(s[13])+3*int(s[14])
 func card_rect(i:int)->Rect2:
 	return Rect2(227+i*172,207,162,130)

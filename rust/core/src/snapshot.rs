@@ -82,6 +82,44 @@ impl Game {
         for b in &self.battle.bursts {
             out.extend([b.x, b.radius, b.ticks as f32]);
         }
+        // Cabinet section: fixed scalars, six queue slots, per-ball details, reward flights.
+        out.extend([
+            self.spinner_angle,
+            self.spinner_speed,
+            self.gate_angle,
+            self.post_timer as f32,
+            self.kickback as u8 as f32,
+            self.emergency as f32,
+            self.milestones as f32,
+            self.magazine.len() as f32,
+        ]);
+        for i in 0..6 {
+            out.push(self.magazine.get(i).map_or(-1., |a| *a as u8 as f32));
+        }
+        for b in &self.balls {
+            out.extend([
+                b.ammo as u8 as f32,
+                (b.mode == Mode::Ramp) as u8 as f32,
+                if b.mode == Mode::Saucer {
+                    b.timer as f32 / 192.
+                } else {
+                    -1.
+                },
+            ]);
+        }
+        out.push(self.feedback.len() as f32);
+        for &(x, age, ammo) in &self.feedback {
+            out.extend([x, age as f32, ammo as u8 as f32]);
+        }
+        out.push(self.embers.len() as f32);
+        for &(p, age) in &self.embers {
+            out.extend([screen_x(p.x), screen_y(p.y), age as f32]);
+        }
+        for u in &self.battle.units {
+            out.extend([u.frenzy as f32, (u.traits & 1024 != 0) as u8 as f32]);
+        }
+        out.push(self.metrics.multiballs as f32);
+        out.push(self.kicker_flash as f32);
         // Scalar HUD tail after variable-size entity sections.
         out.extend([
             self.battle.intercept as f32,

@@ -183,9 +183,9 @@ fn grade_and_passive_exits() {
             let hero = &g.battle.units[0];
             assert_eq!(
                 (g.reload, g.multiplier, hero.tier, hero.traits, hero.x),
-                (120, 1, tier as u8, 17, landing)
+                (270, 1, tier as u8, 17, landing)
             );
-            for _ in 0..119 {
+            for _ in 0..269 {
                 g.step(Input::default());
                 assert!(g.balls.is_empty());
             }
@@ -195,7 +195,7 @@ fn grade_and_passive_exits() {
     }
 }
 #[test]
-fn pod_sweep_landing_cluster_stun_and_instant_replacement() {
+fn pod_sweep_landing_cluster_stun_frenzy_and_observation() {
     let mut g = Game::new(12);
     g.multiplier = 3;
     for x in [371., 480., 484., 498.] {
@@ -207,15 +207,16 @@ fn pod_sweep_landing_cluster_stun_and_instant_replacement() {
     b.free(POD, vec2(12., -600.));
     g.step(Input::default());
     assert_eq!(
-        (g.metrics.meteors, g.reload, g.balls[0].points, g.multiplier),
-        (1, 0, 0, 3)
+        (g.metrics.meteors, g.reload, g.balls.len(), g.multiplier),
+        (1, 270, 0, 3)
     );
     let h = &g.battle.units[4];
     assert_eq!((h.tier, h.traits, h.x), (3, 5, 480.));
     for _ in 0..29 {
         g.step(Input::default());
     }
-    assert_eq!(g.battle.units[1].stun, 72);
+    assert_eq!(g.battle.units[1].stun, 90);
+    assert_eq!(g.battle.units[4].frenzy, 300);
     assert!(g.battle.units[1].hp < 320.);
     assert_eq!(g.battle.units[0].stun, 0);
 }
@@ -230,8 +231,8 @@ fn target_bank_lock_releases_three_and_launch_saves_for_four_seconds() {
         g.handle(0, Hit::Drop(i));
     }
     assert!(g.lock_lit);
-    g.balls[0].free(LOCK, Vec2::default());
-    for _ in 0..22 {
+    g.balls[0].free(ORBIT + vec2(0., 1.), vec2(0., -300.));
+    for _ in 0..49 {
         g.step(Input::default());
     }
     assert_eq!(g.balls.len(), 3);
@@ -243,7 +244,7 @@ fn snapshot_matches_simulation() {
     g.handle(0, Hit::Pop(0));
     let mut v = vec![];
     g.pack(&mut v);
-    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 2);
+    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 2 + 23);
     assert_eq!(
         &v[17..24],
         &[1., screen_x(FEED.x), screen_y(FEED.y), 1., 1., 1., 1.]
@@ -288,6 +289,14 @@ fn perf_smoke() {
                 fan: 1,
             });
         }
+        g.post_timer = 600;
+        g.lock_lit = true;
+        g.kickback = true;
+        if frame % 120 == 0 {
+            g.balls[0].free(SPINNER + vec2(0., 1.), vec2(0., -800.));
+            g.balls[1].free(RAMP + vec2(0., 1.), vec2(0., -650.));
+            g.balls[2].free(SAUCER, vec2(0., -200.));
+        }
         let now = std::time::Instant::now();
         g.step(Input {
             left: frame % 7 < 3,
@@ -302,4 +311,123 @@ fn perf_smoke() {
     let ms = elapsed.as_secs_f64();
     println!("perf_smoke 1000 frames, average {ms:.5} ms");
     assert!(ms < 0.5);
+}
+
+#[test]
+fn spinner_decay_pairs_award_strikers_and_points() {
+    let mut g = Game::new(1);
+    g.balls[0].free(SPINNER + vec2(0., 1.), vec2(0., -1200.));
+    g.step(Input::default());
+    let initial = g.spinner_speed;
+    for _ in 0..600 {
+        g.spin();
+    }
+    assert!(g.spinner_speed < initial && g.metrics.spins == 10);
+    assert_eq!((g.metrics.units, g.balls[0].points), (5, 5));
+}
+#[test]
+fn saucer_holds_192_substeps_and_restores_kicker() {
+    let mut g = Game::new(1);
+    g.kickback = false;
+    g.battle.camp_hp = 80.;
+    g.balls[0].free(SAUCER, vec2(0., -130.));
+    for _ in 0..48 {
+        g.step(Input::default());
+    }
+    assert_eq!(g.balls[0].mode, Mode::Saucer);
+    assert!(!g.kickback);
+    g.step(Input::default());
+    assert!(g.kickback && g.balls[0].vel.y < 0. && g.balls[0].vel.x < 0.);
+    assert_eq!((g.battle.camp_hp, g.balls[0].points), (85., 3));
+}
+#[test]
+fn center_post_charges_saves_and_retracts() {
+    let mut g = Game::new(1);
+    for _ in 0..6 {
+        g.balls[0].hit_delay = 0;
+        g.handle(0, Hit::Pop(0));
+    }
+    assert_eq!(g.post_timer, 600);
+    g.balls[0].free(POST - vec2(0., 17.), vec2(0., 570.));
+    g.step(Input::default());
+    assert!(g.metrics.post_saves > 0 && g.balls[0].vel.y < 0.);
+    g.balls[0] = Ball::new(1);
+    for _ in 0..599 {
+        g.step(Input::default());
+    }
+    assert_eq!(g.post_timer, 0);
+}
+#[test]
+fn kickback_consumed_on_far_left_outlane() {
+    let mut g = Game::new(1);
+    g.balls[0].free(vec2(32., 464.), vec2(0., 360.));
+    g.step(Input::default());
+    assert!(!g.kickback && g.balls[0].vel.y < 0.);
+}
+#[test]
+fn multiball_observes_only_after_final_deployment() {
+    let mut g = Game::new(1);
+    g.handle(0, Hit::Eject);
+    for left in [2, 1, 0] {
+        g.balls[0].free(vec2(220., 510.), Vec2::default());
+        g.step(Input::default());
+        assert_eq!(g.balls.len(), left);
+        assert_eq!(g.reload, if left == 0 { 270 } else { 0 });
+    }
+}
+#[test]
+fn push_rewards_elite_ammo_and_capacity() {
+    let mut g = Game::new(1);
+    assert_eq!(g.magazine, [Ammo::Standard; 3]);
+    g.battle.spawn(Kind::Guard, 550., 1., &g.modules);
+    g.battle.units[0].hp = 0.;
+    g.battle.spawn(Kind::Knight, OUTPOST - 20., 1., &g.modules);
+    g.step(Input::default());
+    assert_eq!(
+        g.magazine,
+        [
+            Ammo::Standard,
+            Ammo::Standard,
+            Ammo::Standard,
+            Ammo::Standard,
+            Ammo::Gold,
+            Ammo::Flame
+        ]
+    );
+    g.reward(Ammo::Standard, CAMP);
+    g.step(Input::default());
+    assert_eq!(g.metrics.earned, 3);
+    for ammo in [Ammo::Gold, Ammo::Flame] {
+        g.balls.clear();
+        g.magazine = [ammo].into();
+        g.chamber();
+        assert_eq!(g.balls[0].tier(), if ammo == Ammo::Gold { 2 } else { 1 });
+        assert_eq!(
+            g.balls[0].traits,
+            if ammo == Ammo::Flame { 1024 } else { 0 }
+        );
+    }
+}
+#[test]
+fn emergency_forge_mints_after_ten_seconds_or_allied_kill() {
+    for accelerate in [false, true] {
+        let mut g = Game::new(1);
+        g.balls.clear();
+        g.magazine.clear();
+        if accelerate {
+            g.battle.spawn(Kind::Goblin, 300., 1., &g.modules);
+            g.battle.units[0].hp = 1.;
+            g.battle.spawn(Kind::Knight, 305., 1., &g.modules);
+        }
+        for tick in 0..(if accelerate { 563 } else { 599 }) {
+            g.step(Input::default());
+            if tick == 0 {
+                g.battle.units.retain(|u| !u.ally);
+            }
+            assert!(g.balls.is_empty());
+        }
+        g.step(Input::default());
+        assert_eq!(g.balls[0].mode, Mode::Ready);
+        assert_eq!(g.magazine, [Ammo::Standard]);
+    }
 }

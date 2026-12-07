@@ -60,7 +60,7 @@ func _process(delta:float)->void:
 	var plunger:=Input.is_key_pressed(KEY_SPACE) or dragging
 	var cues:=bridge.step(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 	if cues==0:return
-	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Barrage"]
+	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Barrage","Spinner","Kickback"]
 	for i in SOUNDS.size():
 		if cues&(2<<i):audio.play_cue(SOUNDS[i])
 	refresh()
@@ -82,7 +82,7 @@ func _input(event:InputEvent)->void:
 			for i in 3:
 				if card_rect(i).has_point(pos):choose(i)
 		elif int(data[1])>=2:restart()
-		elif Rect2(630,210,30,164).has_point(pos):
+		elif Rect2(678,160,26,216).has_point(pos):
 			dragging=true
 			drag_start=pos.y
 			drag_power=0

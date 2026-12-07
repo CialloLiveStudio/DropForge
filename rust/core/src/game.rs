@@ -76,6 +76,10 @@ impl Default for Modules {
 }
 #[derive(Clone, Copy, Debug, Serialize, Default)]
 pub struct Metrics {
+    pub earned: u32,
+    pub observe: u32,
+    pub spins: u32,
+    pub post_saves: u32,
     pub units: u32,
     pub heroes: u32,
     pub meteors: u32,
@@ -110,6 +114,20 @@ pub struct Game {
     pub power: f32,
     pub save: u16,
     pub reload: u16,
+    pub magazine: std::collections::VecDeque<Ammo>,
+    pub emergency: u16,
+    pub milestones: u8,
+    pub embers: Vec<(Vec2, u8)>,
+    pub kicker_flash: u8,
+    pub feedback: Vec<(f32, u8, Ammo)>,
+    pub post_timer: u16,
+    post_hits: u8,
+    pub kickback: bool,
+    pub gate_angle: f32,
+    pub spinner_angle: f32,
+    pub spinner_speed: f32,
+    spin_travel: f32,
+    spin_owner: u32,
     pub nudge: u16,
     pub combo: u32,
     pub multiball: bool,
@@ -149,6 +167,20 @@ impl Game {
             power: 0.,
             save: 0,
             reload: 0,
+            magazine: [Ammo::Standard; 3].into(),
+            emergency: 0,
+            milestones: 0,
+            feedback: vec![],
+            embers: vec![],
+            kicker_flash: 0,
+            post_timer: 0,
+            post_hits: 0,
+            kickback: true,
+            gate_angle: 0.,
+            spinner_angle: 0.,
+            spinner_speed: 0.,
+            spin_travel: 0.,
+            spin_owner: 0,
             nudge: 0,
             combo: 0,
             multiball: false,
@@ -189,6 +221,27 @@ impl Game {
         self.offers.clear();
         self.wave += 1;
         self.phase = Phase::Battle;
+        self.balls.clear();
+        self.magazine = [Ammo::Standard; 3].into();
+        self.reload = 0;
+        self.emergency = 0;
+        self.milestones = 0;
+        self.kickback = true;
+        self.post_timer = 0;
+        self.post_hits = 0;
+        self.lock_lit = false;
+        self.gate_angle = 0.;
+        self.lanes = [false; 3];
+        self.drops = [false; 3];
+        self.feedback.clear();
+        self.embers.clear();
+        self.kicker_flash = 0;
+        self.multiball = false;
+        self.power = 0.;
+        self.save = 0;
+        self.spinner_speed = 0.;
+        self.last = Input::default();
+        self.chamber();
         self.battle = Battle::new(self.wave, self.battle.camp_hp);
         true
     }
@@ -225,18 +278,37 @@ impl Game {
             self.nudge = self.nudge.saturating_sub(1);
         }
         self.save = self.save.saturating_sub(1);
+        self.kicker_flash = self.kicker_flash.saturating_sub(1);
+        self.embers.retain_mut(|(origin, age)| {
+            *age += 1;
+            if *age == 20 {
+                self.battle.blast(screen_x(origin.x), 48., 12., 90);
+                false
+            } else {
+                true
+            }
+        });
+        self.post_timer = self.post_timer.saturating_sub(1);
+        self.feedback.retain_mut(|(_, age, _)| {
+            *age += 1;
+            *age < 54
+        });
         if self.reload > 0 {
+            self.metrics.observe += 1;
             self.reload -= 1;
-            if self.reload == 0 {
-                let b = self.fresh();
-                self.balls.push(b);
+        } else if self.balls.is_empty() && self.magazine.is_empty() {
+            self.emergency += 1;
+            if self.emergency >= 600 {
+                self.magazine.push_back(Ammo::Standard);
             }
         }
+        self.chamber();
         if self.balls.first().is_some_and(|b| b.mode == Mode::Ready) {
             if input.plunge {
                 self.power = input.drag.unwrap_or(self.power + 1. / 48.).clamp(0., 1.);
                 self.balls[0].p.y = FEED.y + 22. * self.power;
             } else if self.last.plunge {
+                self.magazine.pop_front();
                 self.balls[0].launch(self.power);
                 self.save = 240;
                 self.power = 0.;
@@ -246,10 +318,16 @@ impl Game {
         self.last = input;
         let mut hits = Vec::new();
         for _ in 0..4 {
+            self.spin();
+            self.gate_angle =
+                (self.gate_angle + (if self.lock_lit { 0.03 } else { -0.03 })).clamp(0., 1.);
             let old = self.lift;
             self.lift = lift_flippers(old, input.left, input.right);
             let n = self.balls.len();
             for i in 0..n {
+                self.balls[i].post = self.post_timer > 0;
+                self.balls[i].kicker = self.kickback;
+                self.balls[i].gate_angle = self.gate_angle;
                 self.balls[i].hardware = self.modules.0.map(|m| (m as usize % 3) as u8);
                 self.balls[i].step(old, self.lift, self.lock_lit, self.drops, 0, &mut hits);
                 for h in hits.drain(..) {
@@ -258,7 +336,7 @@ impl Game {
             }
             let mut i = 0;
             while i < self.balls.len() {
-                if self.balls[i].shadow == 1 {
+                if self.balls[i].mode == Mode::Deployed || self.balls[i].shadow == 1 {
                     self.balls.remove(i);
                 } else if self.balls[i].p.y >= 508. {
                     let ball = self.balls.remove(i);
@@ -269,11 +347,40 @@ impl Game {
                 }
             }
             self.multiball = self.balls.len() > 1;
-            if self.balls.is_empty() && self.reload == 0 {
-                self.reload = 120;
+            if n > 0 && self.balls.is_empty() {
+                self.reload = 270;
             }
         }
         self.battle.step(self.wave, &mut self.rng);
+        for i in 0..self.battle.deaths.len() {
+            let (kind, x, allied_kill) = self.battle.deaths[i];
+            if matches!(kind, Kind::Guard | Kind::Troll) {
+                self.reward(Ammo::Standard, x);
+            } else if allied_kill
+                && self.reload == 0
+                && self.balls.is_empty()
+                && self.magazine.is_empty()
+            {
+                self.emergency += 36;
+            }
+        }
+        for (i, progress) in [0.45, 0.75].into_iter().enumerate() {
+            let x = CAMP + (OUTPOST - CAMP) * progress;
+            if self.milestones & (1 << i) == 0
+                && self
+                    .battle
+                    .units
+                    .iter()
+                    .any(|u| u.ally && u.fall == 0 && u.x >= x)
+            {
+                self.milestones |= 1 << i;
+                self.reward([Ammo::Gold, Ammo::Flame][i], x);
+            }
+        }
+        if self.emergency >= 600 && self.magazine.is_empty() {
+            self.magazine.push_back(Ammo::Standard);
+        }
+        self.chamber();
         if self.battle.camp_hp <= 0. {
             self.phase = Phase::Defeat
         } else if self.battle.remaining == 0 && self.battle.outpost_hp <= 0. {
@@ -293,6 +400,51 @@ impl Game {
             }
         }
         &self.events
+    }
+    fn chamber(&mut self) {
+        if self.reload != 0 || !self.balls.is_empty() {
+            return;
+        }
+        if let Some(&ammo) = self.magazine.front() {
+            self.emergency = 0;
+            let mut b = self.fresh();
+            b.ammo = ammo;
+            match ammo {
+                Ammo::Gold => b.points = 5,
+                Ammo::Flame => b.traits = 1024,
+                _ => {}
+            }
+            self.balls.push(b);
+        }
+    }
+    fn reward(&mut self, ammo: Ammo, x: f32) {
+        if self.magazine.len() < 6 {
+            self.magazine.push_back(ammo);
+            self.feedback.push((x, 0, ammo));
+            self.metrics.earned += 1;
+        }
+    }
+    fn spin(&mut self) {
+        use std::f32::consts::TAU;
+        let previous = (self.spin_travel / TAU) as u32;
+        let arc = (self.spinner_speed * DT).min((10. * TAU - self.spin_travel).max(0.));
+        self.spinner_angle = (self.spinner_angle + arc) % TAU;
+        self.spin_travel += arc;
+        self.spinner_speed *= 0.992;
+        let turns = (self.spin_travel / TAU) as u32;
+        if turns > previous {
+            self.metrics.spins += 1;
+            self.emit("Spinner", SPINNER, None);
+            if turns.is_multiple_of(2) {
+                if let Some(b) = self.balls.iter_mut().find(|b| b.id == self.spin_owner) {
+                    b.points = b.points.saturating_add(1);
+                }
+                self.unit(Kind::Vanguard, screen_x(SPINNER.x));
+                let u = self.battle.units.last_mut().unwrap();
+                u.fall = 30;
+                u.origin_y = screen_y(SPINNER.y);
+            }
+        }
     }
     fn fresh(&mut self) -> Ball {
         let b = Ball::new(self.next_ball);
@@ -326,7 +478,7 @@ impl Game {
     }
     fn unit(&mut self, kind: Kind, x: f32) {
         let scale =
-            UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 2.2 } else { 0.75 };
+            UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 2.8 } else { 0.75 };
         self.battle.spawn(kind, x, scale, &self.modules);
         self.metrics.units += 1;
     }
@@ -340,6 +492,7 @@ impl Game {
                 self.lanes[i] = true;
                 if self.lanes.iter().all(|&lit| lit) {
                     self.set_multiplier((self.multiplier + 1).min(4));
+                    self.post_timer = 600;
                     self.lanes = [false; 3];
                     self.emit("Multiplier", LANES[i], Some(CAMP));
                 }
@@ -347,6 +500,7 @@ impl Game {
                     for _ in 0..2 {
                         self.unit(Kind::Elite, CAMP + 12.);
                     }
+                    self.battle.camp_hp = (self.battle.camp_hp + 8.).min(100.);
                     self.metrics.skills += 1;
                     self.emit("Skill", LANES[i], Some(CAMP + 12.));
                 } else {
@@ -360,7 +514,9 @@ impl Game {
                 self.module_hit(ball, 0, POPS[i], None);
             }
             Hit::Ramp => {
-                self.metrics.ramps += 1;
+                if self.balls[ball].mode == Mode::Ramp {
+                    self.metrics.ramps += 1;
+                }
                 self.module_hit(ball, 1, RAMP, None);
             }
             Hit::Orbit => {
@@ -373,13 +529,27 @@ impl Game {
                 }
             }
             Hit::Sling(at) => self.module_hit(ball, 3, at, None),
+            Hit::Spinner(speed) => {
+                self.spinner_speed = (speed * 0.18).min(155.);
+                self.spin_travel = 0.;
+                self.spin_owner = self.balls[ball].id;
+            }
+            Hit::Kickback => {
+                self.kickback = false;
+                self.kicker_flash = 12;
+                self.emit("Kickback", vec2(32., 465.), None);
+            }
+            Hit::PostSave => self.metrics.post_saves += 1,
+            Hit::SaucerReward => {
+                self.battle.camp_hp = (self.battle.camp_hp + 5.).min(100.);
+                self.kickback = true;
+                self.balls[ball].points = self.balls[ball].points.saturating_add(3);
+            }
             Hit::Meteor => {
-                let b = self.fresh();
-                let old = std::mem::replace(&mut self.balls[ball], b);
+                let old = self.balls[ball].clone();
                 let x = self.battle.densest();
                 self.hero(&old, x, true);
-                self.balls[ball].launch(0.55);
-                self.reload = 0;
+                self.balls[ball].mode = Mode::Deployed;
             }
             Hit::Lock => {
                 self.lock_lit = false;
@@ -411,6 +581,14 @@ impl Game {
         b.traits |= m.affix();
         self.flash[bay] = 14;
         self.contacts[bay] = at;
+        self.post_hits += 1;
+        if self.post_hits == 6 {
+            self.post_timer = 600;
+            self.post_hits = 0;
+        }
+        if b.ammo == Ammo::Flame {
+            self.embers.push((at, 0));
+        }
         self.combo += 1;
         let x = screen_x(at.x);
         self.unit(m.kind(), x);
@@ -493,9 +671,16 @@ impl Game {
     }
     fn hero(&mut self, b: &Ball, x: f32, meteor: bool) {
         let tier = b.tier();
-        self.battle
-            .spawn(Kind::Elite, x, [1., 1.5, 2.2, 3.2][tier - 1], &self.modules);
+        self.battle.spawn(
+            Kind::Elite,
+            x,
+            [1., 1.5, 2.2, 3.2][tier - 1] * if b.ammo == Ammo::Gold { 1.2 } else { 1. },
+            &self.modules,
+        );
         let u = self.battle.units.last_mut().unwrap();
+        if b.ammo == Ammo::Gold {
+            u.quality = 1.2;
+        }
         u.tier = tier as u8;
         u.traits = b.traits;
         u.fall = 30;
@@ -535,8 +720,8 @@ impl Game {
 mod tests;
 
 pub fn screen_x(x: f32) -> f32 {
-    300. + (x - 12.) * 0.9
+    678. + (x - 370.) * if x > 370. { 0.65 } else { 1.18 }
 }
 pub fn screen_y(y: f32) -> f32 {
-    6. + (y - 48.) * 0.8
+    4. + (y - 48.) * 0.805
 }

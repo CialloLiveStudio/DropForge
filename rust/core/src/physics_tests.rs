@@ -78,6 +78,14 @@ fn paths_dispatch_only_on_upward_entry_then_return_to_flippers() {
         b.free(mouth + vec2(0., 1.), vec2(0., -600.));
         let mut hits = vec![];
         b.step([0.; 3], [0.; 3], false, [false; 3], 0, &mut hits);
+        if mouth == ORBIT {
+            for _ in 0..40 {
+                if b.mode != Mode::Free {
+                    break;
+                }
+                b.step([0.; 3], [0.; 3], false, [false; 3], 0, &mut hits);
+            }
+        }
         assert_eq!((b.mode, hits[0]), (mode, hit));
         while b.mode != Mode::Free {
             let prev = b.p;
@@ -175,4 +183,29 @@ fn tungsten_increases_rebound_and_plunger_compression_changes_launch_speed() {
         b.vel.len()
     };
     assert!(launch(1.) > launch(0.2));
+}
+
+#[test]
+fn elevated_wireform_bypasses_lower_hardware_and_delivers_to_left_inlane() {
+    for module in 0..3 {
+        let mut b = Ball::new(11);
+        b.hardware[1] = module;
+        b.free(RAMP + vec2(0., 21.), vec2(0., -660.));
+        let mut hits = vec![];
+        for _ in 0..12 {
+            b.step([0.; 3], [1.; 3], false, [false; 3], 0, &mut hits);
+            if b.mode == Mode::Ramp {
+                break;
+            }
+        }
+        assert_eq!(b.mode, Mode::Ramp);
+        assert_eq!(hits, [Hit::Ramp]);
+        hits.clear();
+        for _ in 0..260 {
+            b.step([0.; 3], [1.; 3], true, [false; 3], 0, &mut hits);
+        }
+        assert!(hits.is_empty());
+        assert_eq!(b.mode, Mode::Free);
+        assert!((b.p - vec2(98., 433.)).len() < 0.01 && b.vel.y > 0.);
+    }
 }

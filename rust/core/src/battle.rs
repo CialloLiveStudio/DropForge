@@ -99,8 +99,11 @@ pub struct Unit {
     pub stun: u16,
     pub chill: u16,
     pub aura: u16,
-    speed: f32,
-    period: u16,
+    pub cabinet_kill: bool,
+    pub frenzy: u16,
+    pub quality: f32,
+    pub speed: f32,
+    pub period: u16,
     volley: u8,
     venom: u8,
 }
@@ -121,6 +124,7 @@ pub struct Burst {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
+    pub deaths: Vec<(Kind, f32, bool)>,
     pub bursts: Vec<Burst>,
     pub units: Vec<Unit>,
     pub shots: Vec<Shot>,
@@ -139,6 +143,7 @@ impl Battle {
         let hp = 45. + 10. * wave as f32;
         Self {
             bursts: vec![],
+            deaths: vec![],
             units: vec![],
             shots: vec![],
             camp_hp,
@@ -175,6 +180,9 @@ impl Battle {
             stun: 0,
             chill: 0,
             aura: 0,
+            cabinet_kill: false,
+            frenzy: 0,
+            quality: 1.,
             speed: s.speed,
             period: s.period,
             volley: 1,
@@ -227,6 +235,9 @@ impl Battle {
         }
     }
     pub fn step(&mut self, wave: usize, rng: &mut Rng) {
+        for u in &mut self.units {
+            u.cabinet_kill = u.hp <= 0.;
+        }
         let roster = WAVES[wave - 1];
         if self.elapsed >= self.next_spawn && self.spawned < roster.len() {
             let k = roster[self.spawned];
@@ -273,8 +284,18 @@ impl Battle {
         }
         for i in 0..self.units.len() {
             let h = &self.units[i];
-            if h.tier >= 3 && h.fall == 0 && h.hp > 0. {
-                let (x, affix, radius) = (h.x, h.traits, if h.tier == 4 { 110. } else { 75. });
+            if h.fall == 0 && h.hp > 0. && h.traits & 1024 != 0 && self.elapsed.is_multiple_of(30) {
+                let x = h.x;
+                self.blast(x, 56., 7., 30);
+            }
+            let h = &self.units[i];
+            if (h.tier >= 3 || h.frenzy > 0) && h.fall == 0 && h.hp > 0. {
+                let (x, affix, radius) = (
+                    h.x,
+                    (if h.tier >= 3 { h.traits } else { 0 })
+                        | (if h.frenzy > 0 { 2048 } else { 0 }),
+                    if h.tier == 4 { 110. } else { 75. },
+                );
                 for friend in &mut self.units {
                     if friend.ally && (friend.x - x).abs() < radius {
                         friend.aura |= affix;
@@ -289,10 +310,11 @@ impl Battle {
                 if u.fall == 0 {
                     let (x, meteor, tier) = (u.x, u.meteor, u.tier);
                     if meteor {
-                        self.blast(x, 65., 25. * tier as f32, 0);
+                        u.frenzy = 300;
+                        self.blast(x, 82., 38. * tier as f32, 0);
                         for enemy in &mut self.units {
-                            if !enemy.ally && (enemy.x - x).abs() <= 65. {
-                                enemy.stun = 72;
+                            if !enemy.ally && (enemy.x - x).abs() <= 82. {
+                                enemy.stun = 90;
                             }
                         }
                     } else {
@@ -313,9 +335,16 @@ impl Battle {
             u.chill = u.chill.saturating_sub(1);
             if u.hp > 0. {
                 self.act(i);
+                self.units[i].frenzy = self.units[i].frenzy.saturating_sub(1);
             }
         }
-        self.units.retain(|u| u.hp > 0.);
+        self.deaths.clear();
+        self.units.retain(|u| {
+            if !u.ally && u.hp <= 0. {
+                self.deaths.push((u.kind, u.x, !u.cabinet_kill));
+            }
+            u.hp > 0.
+        });
         self.remaining =
             roster.len() - self.spawned + self.units.iter().filter(|u| !u.ally).count();
     }
@@ -346,11 +375,17 @@ impl Battle {
             135.
         } else {
             k.stats().range
-        };
+        } * u.quality;
         if (dest - x).abs() > range {
             // Archers hold the far ridge and lob arrows at camp from their backline.
             if !(k == Archer && x < OUTPOST - 115. && target.is_none()) {
                 let speed = u.speed
+                    * u.quality
+                    * (if u.frenzy > 0 || affix & 2048 != 0 {
+                        1.4
+                    } else {
+                        1.
+                    })
                     * (if affix & 512 != 0 { 1.4 } else { 1. })
                     * (if u.poison.is_empty() && u.chill == 0 {
                         1.
@@ -378,7 +413,14 @@ impl Battle {
                 }),
             u.volley + u8::from(affix & 128 != 0) * strength as u8,
             u.venom + u8::from(affix & 4 != 0) * strength as u8,
-            u.period,
+            (u.period as f32
+                / u.quality
+                / if u.frenzy > 0 || affix & 2048 != 0 {
+                    1.4
+                } else {
+                    1.
+                })
+            .round() as u16,
         );
         if affix & 64 != 0 {
             self.units[i].hp = (self.units[i].hp + strength).min(self.units[i].max_hp);
@@ -405,7 +447,7 @@ impl Battle {
                 let armor = if affix & 16 != 0 || k == Ranger {
                     0.
                 } else {
-                    t.kind.stats().armor
+                    t.kind.stats().armor * t.quality
                 };
                 if affix & 32 != 0 {
                     t.chill = 90;

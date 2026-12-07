@@ -1,7 +1,7 @@
 extends Node
 
 const RATE := 22050
-const LENGTH := {"Plunge":0.16,"Clack":0.08,"Pop":0.19,"Ramp":0.42,"Orbit":0.38,"Barrage":0.55,"Multi":0.84,"Drain":0.38,"Skill":0.28,"Sling":0.11,"Charge":0.35,"Pulse":0.28,"Drop":0.13}
+const LENGTH := {"Plunge":0.16,"Clack":0.08,"Pop":0.19,"Ramp":0.42,"Orbit":0.38,"Barrage":0.55,"Multi":0.84,"Drain":0.38,"Skill":0.28,"Sling":0.11,"Charge":0.35,"Pulse":0.28,"Drop":0.13,"Spinner":0.09,"Kickback":0.24}
 var samples:Dictionary={}
 var players:Array[AudioStreamPlayer]=[]
 var voice:=0
@@ -38,7 +38,7 @@ func synthesize(cue:String) -> AudioStreamWAV:
 			"Clack","Drop": s=0.5*noise*exp(-90*t)+0.6*sin(TAU*184*t)
 			"Plunge","Sling": s=sin(TAU*(320*t-440*t*t))+0.2*noise
 			"Pop","Skill": s=0.65*sin(TAU*660*t)+0.3*sin(TAU*990*t)
-			"Ramp","Orbit","Charge","Pulse": s=0.65*sin(TAU*(180*t+680*t*t))+0.22*noise*sin(PI*u)
+			"Spinner","Kickback","Ramp","Orbit","Charge","Pulse": s=0.65*sin(TAU*(180*t+680*t*t))+0.22*noise*sin(PI*u)
 			"Barrage": s=0.5*noise+0.6*sin(TAU*(84*t-48*t*t))
 			"Drain": s=sin(TAU*(440*t-430*t*t))
 			"Multi":

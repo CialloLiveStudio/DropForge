@@ -67,7 +67,7 @@ impl DropForgeBridge {
             for e in events {
                 if let Some(i) = [
                     "Plunge", "Clack", "Pop", "Ramp", "Orbit", "Barrage", "Multi", "Drain",
-                    "Skill", "Sling", "Charge", "Pulse", "Drop", "Meteor",
+                    "Skill", "Sling", "Charge", "Pulse", "Drop", "Meteor", "Spinner", "Kickback",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)
@@ -99,7 +99,7 @@ impl DropForgeBridge {
     #[func]
     fn get_table_json(&self) -> GString {
         encode(
-            json!({"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD}),
+            json!({"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD,"post":POST,"spinner":SPINNER,"saucer":SAUCER,"hinge":HINGE}),
         )
     }
 }

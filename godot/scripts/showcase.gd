@@ -1,7 +1,7 @@
 extends SceneTree
 const MAIN = preload("res://scenes/main.tscn")
-const OUTPUT := "res://../target/showcase_v03"
-const FILES := ["01_cabinet_vertical_layout.png","02_forging_minion_drop.png","03_meteor_hero_deploy.png","04_bay_module_swap.png"]
+const OUTPUT := "res://../target/showcase_v04"
+const FILES := ["01_complex_fan_cabinet.png","02_spinner_wireform_post.png","03_observe_window_feedback.png","04_diverter_multiball_swap.png"]
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -16,24 +16,31 @@ func run() -> void:
 	game.seed_value=19
 	root.add_child(game)
 	var saved:=[false,false,false,false]
-	for frame in range(18000):
-		if int(game.data[1])==1:
-			if not saved[3]: saved[3]=await capture(dir,3,frame)
-			game.choose(0)
-		if int(game.data[1])!=0:break
-		game.bridge.replay_step()
-		game.refresh()
-		var s:PackedFloat32Array=game.data
-		if not saved[0] and s[8]>=0.24:saved[0]=await capture(dir,0,frame)
-		var j:=17+int(s[11])*9+36
-		for i in int(s[12]):
-			if s[j+6]>2 and s[j+6]<24:
-				if not saved[1] and s[j+5]==0 and s[j+1]>402 and s[11]>0 and s[20]>=2:saved[1]=await capture(dir,1,frame)
-				if not saved[2] and s[j+7]>0 and s[j+1]>405:saved[2]=await capture(dir,2,frame)
-			j+=9
-		if saved.all(func(ok): return ok):
-			quit(0)
-			return
+	for seed_index in 128:
+		game.seed_value=19+seed_index
+		game.restart()
+		var lock_release:=-100
+		var releases:=0
+		for frame in range(18000):
+			if int(game.data[1])==1:game.choose(0)
+			if int(game.data[1])!=0:break
+			game.bridge.replay_step()
+			game.refresh()
+			var s:PackedFloat32Array=game.data
+			var c:int=game.cabinet_offset(s)
+			if not saved[0] and s[8]>=0.24:saved[0]=await capture(dir,0,frame)
+			for i in int(s[11]):
+				if not saved[1] and s[c+15+3*i]>0 and s[c+3]>0 and s[18+9*i]<320:
+					saved[1]=await capture(dir,1,frame)
+			var orb:=c+14+3*int(s[11])
+			if not saved[2] and s[9]>0 and s[orb]>0 and s[orb+2]>10:saved[2]=await capture(dir,2,frame)
+			if int(s[-4])>releases:
+				releases=int(s[-4])
+				lock_release=frame
+			if not saved[3] and frame-lock_release<90 and s[11]==3 and s[2]>1 and absf(s[18]-s[36])>14:saved[3]=await capture(dir,3,frame)
+			if saved.all(func(ok): return ok):
+				quit(0)
+				return
 	push_error("Incomplete showcase %s" % str(saved))
 	quit(1)
 

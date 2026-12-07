@@ -6,26 +6,40 @@ func _draw()->void:
 		var hp:=s[3+i]
 		var limit:=100.0 if i==0 else s[5]
 		var y:=171+44*i
-		label(115,y-10,"%d / %d"%[ceili(hp),int(limit)],11)
-		box(14,y,162,6,INK)
-		box(14,y,162*clampf(hp/limit,0,1),6,MINT if i==0 else ORANGE)
+		label(96,y-10,"%d / %d"%[ceili(hp),int(limit)],11)
+		box(14,y,134,6,INK)
+		box(14,y,134*clampf(hp/limit,0,1),6,MINT if i==0 else ORANGE)
 	if s[11]>0:
 		var tier:=int(s[20])
 		label(14,305,GRADES[tier-1]+"   %.2f×"%s[21],20,TIERS[tier-1])
 		var tags:=PackedStringArray()
 		for i in 10:
 			if int(s[22])&(1<<i): tags.append(TRAITS[i])
+		if int(s[22])&1024:tags.append("灼烧")
 		for row in ceili(tags.size()/4.0): label(14,330+row*16," · ".join(tags.slice(row*4,row*4+4)),11)
-	else: label(14,305,"重装  %.1f s"%(s[9]/60),16)
-	label(780,450,"×%d"%int(s[6]),26,GOLD)
-	label(845,447,"%d HIT"%int(s[15]),13)
+	else: label(14,305,"观战充能" if s[9]>0 else "应急铸造",17,GOLD)
+	var c:=cabinet_offset(s)
+	var count:=int(s[c+7])
+	var text:="弹仓  %d/6   "%count
+	for i in count:text+=AMMO_NAMES[int(s[c+8+i])]
+	label(14,364,text,13,GOLD)
+	label(683,370,str(count),12,GOLD)
+	for i in count:draw_circle(Vector2(684+(i%3)*7,348+(i/3)*7),3,AMMO_COLORS[int(s[c+8+i])])
+	if s[11]==0:
+		var progress:=1-s[9]/270.0 if s[9]>0 else s[c+5]/600.0
+		box(14,317,134,5,STEEL)
+		box(14,317,134*progress,5,GOLD)
+		label(14,342,"%.1f s"%(s[9]/60.0 if s[9]>0 else (600-s[c+5])/60.0),13)
+
+	label(809,450,"×%d"%int(s[6]),26,GOLD)
+	label(866,447,"%d HIT"%int(s[15]),13)
 	var idx:=17+int(s[11])*9+12
 	for i in 3:
 		var lit:=s[7]>0 or (int(s[idx+3])&(1<<i))!=0
-		draw_circle(Vector2(877+24*i,474),5,GOLD if lit else STEEL)
-	if s[8]>0: box(641,360-s[8]*85,8,s[8]*85,GOLD)
-	for i in ceili(s[10]/60):box(213,35+i*7,38,3,MINT)
-	for i in int(s[-2]):box(680,35+i*7,38,3,GOLD)
+		draw_circle(Vector2(890+21*i,474),5,GOLD if lit else STEEL)
+	if s[8]>0: box(688,312-s[8]*85,8,s[8]*85,GOLD)
+	for i in ceili(s[10]/60):box(178,35+i*7,38,3,MINT)
+	for i in int(s[-2]):box(725,35+i*7,38,3,GOLD)
 	var phase:=int(s[1])
 	if phase==0:return
 	box(213,154,534,205,INK)
