@@ -68,6 +68,7 @@ pub const SLINGS: [[Vec2; 3]; 2] = [
 pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(193., 217.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
 pub const DROPS: [Vec2; 3] = [vec2(71., 286.), vec2(87., 301.), vec2(103., 316.)];
+pub const POD: Vec2 = vec2(193., 139.);
 pub const LOCK: Vec2 = vec2(77., 153.);
 pub const RAMP: Vec2 = vec2(82., 246.);
 pub const ORBIT: Vec2 = vec2(323., 202.);
@@ -101,6 +102,7 @@ pub enum Mode {
     Ramp,
     Orbit,
     Lock,
+    Furnace,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
@@ -112,6 +114,7 @@ pub enum Hit {
     Lock,
     Sling(Vec2),
     Flip(usize),
+    Meteor,
     Eject,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
@@ -125,6 +128,11 @@ pub struct Input {
 #[derive(Clone, Debug, Serialize)]
 pub struct Ball {
     pub id: u32,
+    pub points: u16,
+    pub traits: u16,
+    pub hardware: [u8; 4],
+    pub hit_delay: u8,
+    pub shadow: u16,
     pub p: Vec2,
     pub vel: Vec2,
     pub mode: Mode,
@@ -140,6 +148,11 @@ impl Ball {
     pub fn new(id: u32) -> Self {
         Self {
             id,
+            hardware: [0; 4],
+            points: 0,
+            traits: 0,
+            hit_delay: 0,
+            shadow: 0,
             p: FEED,
             vel: Vec2::default(),
             mode: Mode::Ready,
@@ -151,6 +164,22 @@ impl Ball {
             debounce: 0,
             sling_delay: 0,
         }
+    }
+    pub fn tier(&self) -> usize {
+        match self.points {
+            0..=3 => 1,
+            4..=8 => 2,
+            9..=15 => 3,
+            _ => 4,
+        }
+    }
+    pub fn gravity(&self) -> f32 {
+        [1., 1.08, 1.16, 1.26][self.tier() - 1]
+    }
+    pub fn capture(&mut self, at: Vec2) {
+        self.p = at;
+        self.vel = Vec2::default();
+        self.track(Mode::Furnace);
     }
     pub fn launch(&mut self, power: f32) {
         self.compression = power.clamp(0., 1.);
@@ -179,6 +208,12 @@ impl Ball {
             return;
         }
         self.timer += 1;
+        if self.mode == Mode::Furnace {
+            if self.timer >= 132 {
+                self.free(self.p + vec2(13., -21.), vec2(405., -660.));
+            }
+            return;
+        }
         if self.mode == Mode::Lock {
             if self.timer == 84 {
                 hits.push(Hit::Eject)
@@ -243,13 +278,14 @@ impl Ball {
         heavy: u8,
         hits: &mut Vec<Hit>,
     ) {
+        self.hit_delay = self.hit_delay.saturating_sub(1);
         if self.mode != Mode::Free {
             self.guided(hits);
             return;
         }
         self.debounce = self.debounce.saturating_sub(1);
         self.sling_delay = self.sling_delay.saturating_sub(1);
-        self.vel.y += GRAVITY * DT;
+        self.vel.y += GRAVITY * self.gravity() * DT;
         let mut time = 0.;
         // Consume only certified clear flight. In a contact jam discard leftover time.
         for _ in 0..10 {
@@ -265,7 +301,8 @@ impl Ball {
             for &(a, b) in WALLS {
                 best.segment(self.p, motion, a, b, RADIUS + 1.5, Surface::Wall);
             }
-            for tri in &SLINGS {
+            for mut tri in SLINGS {
+                tri[1].y -= [0., 6., 12.][self.hardware[3] as usize];
                 for edge in 0..3 {
                     best.segment(
                         self.p,
@@ -278,15 +315,22 @@ impl Ball {
                 }
             }
             for (i, &p) in POPS.iter().enumerate() {
-                best.segment(self.p, motion, p, p, RADIUS + 15., Surface::Pop(i));
+                best.segment(
+                    self.p,
+                    motion,
+                    p,
+                    p,
+                    RADIUS + [15., 13., 17.][self.hardware[0] as usize],
+                    Surface::Pop(i),
+                );
             }
             for (i, &p) in DROPS.iter().enumerate() {
                 if !dropped[i] {
                     best.segment(
                         self.p,
                         motion,
-                        p - vec2(5., 4.),
-                        p + vec2(5., 4.),
+                        p - vec2(5. + self.hardware[2] as f32, 4.),
+                        p + vec2(5. + self.hardware[2] as f32, 4.),
                         RADIUS + 2.,
                         Surface::Drop(i),
                     );
@@ -306,6 +350,10 @@ impl Ball {
                     hits.push(Hit::Lane(i, false));
                 }
             }
+            if self.tier() >= 2 && distance_to_segment(POD, prev, self.p).len() < 16. {
+                hits.push(Hit::Meteor);
+                break;
+            }
             if lock_lit && distance_to_segment(LOCK, prev, self.p).len() < 14. {
                 self.p = LOCK;
                 self.vel = Vec2::default();
@@ -313,7 +361,20 @@ impl Ball {
                 hits.push(Hit::Lock);
                 break;
             }
-            if crosses(prev, self.p, RAMP, 37., true) && self.vel.y < -480. {
+            if self.hardware[1] != 0
+                && self.hit_delay == 0
+                && distance_to_segment(RAMP, prev, self.p).len() < 18.
+            {
+                self.vel = if self.hardware[1] == 1 {
+                    vec2(235., -460.)
+                } else {
+                    vec2(320., -240.)
+                };
+                hits.push(Hit::Ramp);
+                break;
+            }
+            if self.hardware[1] == 0 && crosses(prev, self.p, RAMP, 37., true) && self.vel.y < -480.
+            {
                 self.track(Mode::Ramp);
                 hits.push(Hit::Ramp);
                 break;

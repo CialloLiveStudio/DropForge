@@ -3,18 +3,21 @@ fn main() {
     let count = std::env::args()
         .nth(1)
         .map(|s| s.parse().expect("integer seeds"))
-        .unwrap_or(64u32);
+        .unwrap_or(128u32);
     assert!(count > 0);
     println!(
-        "Strategy         Seeds   Win %   Mean HP  Mean Drains  Mean Ramps/Orbits  Mean Multiballs  Mean Units"
+        "Strategy         Seeds   Win %   Mean HP  Minions   Heroes  Meteor Drops  Avg Hero Tier  Avg Frame(ms)"
     );
     let mut warnings = 0;
     for (strategy, name) in [
         (Strategy::NoFlipper, "No-Flipper"),
         (Strategy::BlindSpam, "Blind-Spam"),
-        (Strategy::Skilled, "Skilled-Pinball"),
+        (Strategy::Skilled, "Skilled-Pinball-DropPod"),
     ] {
-        let mut total = [0.; 7];
+        let mut total = [0.; 6];
+        let mut frames = 0u64;
+        let mut duration = std::time::Duration::ZERO;
+        let mut buf = Vec::new();
         for seed in 0..count {
             let mut game = Game::new(seed as u64);
             let mut pilot = Pilot::new(strategy, seed as u64);
@@ -25,7 +28,11 @@ fn main() {
                     }
                     Phase::Battle => {
                         let input = pilot.input(&game);
+                        let now = std::time::Instant::now();
                         game.step(input);
+                        game.pack(&mut buf);
+                        duration += now.elapsed();
+                        frames += 1;
                     }
                     _ => break,
                 }
@@ -38,18 +45,19 @@ fn main() {
             for (sum, n) in total.iter_mut().zip([
                 f64::from(game.phase == Phase::Victory) * 100.,
                 game.battle.camp_hp as f64,
-                m.drains as f64,
-                m.ramps as f64,
-                m.orbits as f64,
-                m.multiballs as f64,
                 m.units as f64,
+                m.heroes as f64,
+                m.meteors as f64,
+                m.tier_sum as f64,
             ]) {
                 *sum += n;
             }
         }
-        let [wins, hp, drains, ramps, orbits, multi, units] = total.map(|n| n / count as f64);
+        let [wins, hp, minions, heroes, meteors, tiers] = total.map(|n| n / count as f64);
         println!(
-            "{name:16} {count:5} {wins:6.1}% {hp:8.2} {drains:12.2} {ramps:9.2}/{orbits:<7.2} {multi:16.2} {units:11.2}"
+            "{name:24} {count:4} {wins:6.1}% {hp:8.2} {minions:8.2} {heroes:8.2} {meteors:9.2} {:12.2} {:14.5}",
+            tiers / heroes.max(f64::EPSILON),
+            duration.as_secs_f64() * 1000. / frames as f64
         );
         let pass = match strategy {
             Strategy::NoFlipper => wins == 0.,

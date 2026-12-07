@@ -6,3 +6,5 @@ pub mod pilot;
 pub use battle::*;
 pub use forge::*;
 pub use game::*;
+
+mod snapshot;

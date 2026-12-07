@@ -25,5 +25,5 @@ try {
         New-Item -ItemType Directory -Force dist/web | Out-Null
         & $console --headless --path godot --export-release Web
         if ($LASTEXITCODE) { throw "Godot Web export failed ($LASTEXITCODE)" }
-    } else { Write-Output "Web extension built. The Godot Web export template is unavailable." }
+    } else { throw "The Godot Web extension export template is unavailable." }
 } finally { Pop-Location }

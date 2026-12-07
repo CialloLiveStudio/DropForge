@@ -1,0 +1,94 @@
+use crate::*;
+// Header (17), then balls (9), bats (4), bays (6), units (9), shots (4), bursts (3).
+impl Game {
+    pub fn pack(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.extend([
+            self.frame as f32,
+            self.phase as usize as f32,
+            self.wave as f32,
+            self.battle.camp_hp,
+            self.battle.outpost_hp,
+            self.battle.max_hp,
+            self.multiplier as f32,
+            self.lock_lit as u8 as f32,
+            self.power,
+            self.reload as f32,
+            self.save as f32,
+            self.balls.len() as f32,
+            self.battle.units.len() as f32,
+            self.battle.shots.len() as f32,
+            self.battle.bursts.len() as f32,
+            self.combo as f32,
+            self.flashing as f32,
+        ]);
+        for b in &self.balls {
+            out.extend([
+                b.id as f32,
+                screen_x(b.p.x),
+                screen_y(b.p.y),
+                b.tier() as f32,
+                b.gravity(),
+                b.traits as f32,
+                b.points as f32,
+                b.mode as usize as f32,
+                b.hit_delay as f32,
+            ]);
+        }
+        for (i, p) in PIVOTS.iter().enumerate() {
+            let end = tip(i, self.lift[i]);
+            out.extend([
+                screen_x(p.x),
+                screen_y(p.y),
+                screen_x(end.x),
+                screen_y(end.y),
+            ]);
+        }
+        for (i, m) in self.modules.0.iter().enumerate() {
+            out.extend([
+                *m as usize as f32,
+                self.flash[i] as f32,
+                self.energy as f32,
+                self.drops
+                    .iter()
+                    .enumerate()
+                    .fold(0, |n, (j, &v)| n | ((v as u8) << j)) as f32,
+                screen_x(self.contacts[i].x),
+                screen_y(self.contacts[i].y),
+            ]);
+        }
+        for u in &self.battle.units {
+            let progress = 1. - u.fall as f32 / 30.;
+            let y = u.origin_y + (GROUND - u.origin_y) * progress * progress;
+            out.extend([
+                if u.meteor {
+                    screen_x(POD.x) + (u.x - screen_x(POD.x)) * progress
+                } else {
+                    u.x
+                },
+                y,
+                u.kind as usize as f32,
+                u.ally as u8 as f32,
+                u.hp / u.max_hp,
+                u.tier as f32,
+                u.fall as f32,
+                u.meteor as u8 as f32,
+                u.stun as f32,
+            ]);
+        }
+        for s in &self.battle.shots {
+            out.extend([s.from, s.to, s.ticks as f32, s.ally as u8 as f32]);
+        }
+        for b in &self.battle.bursts {
+            out.extend([b.x, b.radius, b.ticks as f32]);
+        }
+        // Scalar HUD tail after variable-size entity sections.
+        out.extend([
+            self.battle.intercept as f32,
+            self.lanes
+                .iter()
+                .enumerate()
+                .fold(0, |mask, (j, &v)| mask | ((v as u8) << j)) as f32,
+        ]);
+    }
+}

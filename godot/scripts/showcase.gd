@@ -1,7 +1,7 @@
 extends SceneTree
 const MAIN = preload("res://scenes/main.tscn")
-const OUTPUT := "res://../target/showcase_v02"
-const FILES := ["01_table_and_plunger.png","02_flipper_ramp_dispatch.png","03_multiball_chaos.png","04_wave_module_upgrade.png"]
+const OUTPUT := "res://../target/showcase_v03"
+const FILES := ["01_cabinet_vertical_layout.png","02_forging_minion_drop.png","03_meteor_hero_deploy.png","04_bay_module_swap.png"]
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -16,24 +16,21 @@ func run() -> void:
 	game.seed_value=19
 	root.add_child(game)
 	var saved:=[false,false,false,false]
-	var multi_frame:=-1000
 	for frame in range(18000):
-		if game.state.phase=="Upgrade":
-			if not saved[3] and saved[1] and saved[2]: saved[3]=await capture(dir,3,frame)
-			game.bridge.choose(0)
-			game.refresh()
-		if game.state.phase!="Battle": break
-		var encoded:String=game.bridge.replay_step()
-		game.advance(encoded)
-		if not saved[0] and game.state.power>=0.24: saved[0]=await capture(dir,0,frame)
-		if not saved[1]:
-			for fx in game.effects:
-				if fx.kind=="Ramp" and fx.life<0.42:
-					saved[1]=await capture(dir,1,frame)
-					break
-		if encoded.contains('"Multi"'): multi_frame=frame
-		if not saved[2] and frame-multi_frame>=13 and frame-multi_frame<=22 and game.state.balls.size()>=3:
-			saved[2]=await capture(dir,2,frame)
+		if int(game.data[1])==1:
+			if not saved[3]: saved[3]=await capture(dir,3,frame)
+			game.choose(0)
+		if int(game.data[1])!=0:break
+		game.bridge.replay_step()
+		game.refresh()
+		var s:PackedFloat32Array=game.data
+		if not saved[0] and s[8]>=0.24:saved[0]=await capture(dir,0,frame)
+		var j:=17+int(s[11])*9+36
+		for i in int(s[12]):
+			if s[j+6]>2 and s[j+6]<24:
+				if not saved[1] and s[j+5]==0 and s[j+1]>402 and s[11]>0 and s[20]>=2:saved[1]=await capture(dir,1,frame)
+				if not saved[2] and s[j+7]>0 and s[j+1]>405:saved[2]=await capture(dir,2,frame)
+			j+=9
 		if saved.all(func(ok): return ok):
 			quit(0)
 			return

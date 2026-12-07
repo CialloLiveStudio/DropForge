@@ -27,12 +27,11 @@ impl Pilot {
     pub fn pick(&self, g: &Game) -> usize {
         if self.strategy == Strategy::Skilled {
             for m in [
-                Module::Tungsten,
-                Module::Overload,
-                Module::Fire,
-                Module::Twin,
-                Module::Volley,
-                Module::Rage,
+                Module::Ward,
+                Module::Mortar,
+                Module::Furnace,
+                Module::Frost,
+                Module::Prism,
             ] {
                 if let Some(i) = g.offers.iter().position(|&k| k == m) {
                     return i;
@@ -118,14 +117,7 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
             for _ in 0..4 {
                 let old = lift;
                 lift = lift_flippers(old, held && index == 0, held && index != 0);
-                b.step(
-                    old,
-                    lift,
-                    g.lock_lit,
-                    g.drops,
-                    g.modules[Module::Tungsten],
-                    &mut hits,
-                );
+                b.step(old, lift, g.lock_lit, g.drops, 0, &mut hits);
                 for h in hits.drain(..) {
                     score += match h {
                         Hit::Flip(_) => {
@@ -155,6 +147,7 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                                 27.
                             }
                         }
+                        Hit::Meteor => 160.,
                         Hit::Lock => 90.,
                         Hit::Pop(_) => 3.,
                         _ => 0.,

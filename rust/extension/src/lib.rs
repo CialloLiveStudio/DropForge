@@ -13,6 +13,8 @@ unsafe impl ExtensionLibrary for DropForgeExtension {}
 struct DropForgeBridge {
     #[init(val=Game::new(0))]
     game: Game,
+    buffer: Vec<f32>,
+    accumulator: f64,
     #[init(val=Pilot::new(Strategy::Skilled,0))]
     pilot: Pilot,
 }
@@ -22,10 +24,19 @@ fn encode(value: impl Serialize) -> GString {
         .as_str()
         .into()
 }
+// One game tick contains four 240 Hz collision steps. Carry only the fractional tick.
+fn render_ticks(accumulator: &mut f64, delta: f64) -> usize {
+    const TICK: f64 = 1. / 60.;
+    *accumulator += delta.clamp(0., 1. / 30.);
+    let ticks = (((*accumulator + 1e-12) / TICK) as usize).min(2);
+    *accumulator = (*accumulator - ticks as f64 * TICK).max(0.);
+    ticks
+}
 #[godot_api]
 impl DropForgeBridge {
     #[func]
     fn new_game(&mut self, seed: i64) {
+        self.accumulator = 0.;
         self.game = Game::new(seed as u64);
         self.pilot = Pilot::new(Strategy::Skilled, seed as u64);
     }
@@ -34,23 +45,52 @@ impl DropForgeBridge {
         self.game.set_pull(power);
     }
     #[func]
-    fn step(&mut self, left: bool, right: bool, plunge: bool, nudge: bool, drag: f32) -> GString {
-        encode(self.game.step(Input {
-            left,
-            right,
-            plunge,
-            nudge,
-            drag: (drag >= 0.).then_some(drag),
-        }))
+    fn step(
+        &mut self,
+        delta: f64,
+        left: bool,
+        right: bool,
+        plunge: bool,
+        nudge: bool,
+        drag: f32,
+    ) -> i32 {
+        let mut cues = 0;
+        for _ in 0..render_ticks(&mut self.accumulator, delta) {
+            cues |= 1;
+            let events = self.game.step(Input {
+                left,
+                right,
+                plunge,
+                nudge,
+                drag: (drag >= 0.).then_some(drag),
+            });
+            for e in events {
+                if let Some(i) = [
+                    "Plunge", "Clack", "Pop", "Ramp", "Orbit", "Barrage", "Multi", "Drain",
+                    "Skill", "Sling", "Charge", "Pulse", "Drop", "Meteor",
+                ]
+                .iter()
+                .position(|&k| k == e.kind)
+                {
+                    cues |= 2 << i;
+                }
+            }
+        }
+        cues
     }
     #[func]
-    fn replay_step(&mut self) -> GString {
-        let i = self.pilot.input(&self.game);
-        encode(self.game.step(i))
+    fn replay_step(&mut self) {
+        let input = self.pilot.input(&self.game);
+        self.game.step(input);
     }
     #[func]
-    fn get_snapshot_json(&self) -> GString {
-        encode(&self.game)
+    fn snapshot(&mut self) -> PackedFloat32Array {
+        self.game.pack(&mut self.buffer);
+        PackedFloat32Array::from(self.buffer.as_slice())
+    }
+    #[func]
+    fn options(&self) -> PackedInt32Array {
+        self.game.offers.iter().map(|m| *m as i32).collect()
     }
     #[func]
     fn choose(&mut self, slot: i32) -> bool {
@@ -59,7 +99,20 @@ impl DropForgeBridge {
     #[func]
     fn get_table_json(&self) -> GString {
         encode(
-            json!({"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE}),
+            json!({"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_ticks;
+    #[test]
+    fn stalled_render_frame_never_runs_more_than_eight_physics_substeps() {
+        let mut carry = 0.;
+        assert_eq!(render_ticks(&mut carry, 1. / 120.), 0);
+        assert_eq!(render_ticks(&mut carry, 9.) * 4, 8);
+        assert_eq!(render_ticks(&mut carry, 1. / 120.) * 4, 4);
+        assert_eq!(render_ticks(&mut carry, 0.), 0);
     }
 }
