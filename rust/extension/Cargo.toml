@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["desktop"]
 desktop = ["godot/api-4-5"]
+web = ["godot/api-4-7", "godot/experimental-wasm", "godot/experimental-wasm-nothreads"]
 
 [dependencies]
 godot = { version = "=0.5.5", default-features = false, features = ["lazy-function-tables"] }

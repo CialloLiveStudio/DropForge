@@ -4,3 +4,4 @@ compatibility_minimum = "4.5"
 
 [libraries]
 windows.x86_64 = "res://native/drop_forge_extension.dll"
+web.wasm32 = "res://native/drop_forge_extension.wasm"
