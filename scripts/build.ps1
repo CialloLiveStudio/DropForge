@@ -1,4 +1,4 @@
-param([string]$GodotConsole = "godot_console", [switch]$SkipShowcase)
+param([string]$GodotConsole = "godot_console", [switch]$SkipShowcase, [switch]$Web)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $project = Join-Path $root "godot"
@@ -10,6 +10,7 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE." }
 }
 
+if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path" }
 Push-Location $root
 try {
     $version = Invoke-Checked $console @("--version")
@@ -22,7 +23,10 @@ try {
     Invoke-Checked $console @("--headless", "--path", $project, "--check-only", "--script", "res://scripts/main.gd")
     Invoke-Checked $console @("--headless", "--path", $project, "--quit-after", "10")
     if (!$SkipShowcase) {
-        Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "640x360", "--fixed-fps", "30", "--script", "res://scripts/showcase.gd")
+        Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "960x540", "--fixed-fps", "60", "--script", "res://scripts/showcase.gd")
+    }
+    if ($Web) {
+        Invoke-Checked 'powershell' @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'build-web.ps1'),'-GodotConsole',$GodotConsole)
     }
 } finally {
     Pop-Location
