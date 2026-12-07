@@ -15,6 +15,8 @@ var installed:=PackedInt32Array()
 var offers:=PackedInt32Array()
 var lane_points:=PackedVector2Array()
 var target_points:=PackedVector2Array()
+var rail:=PackedVector2Array()
+var slow_time:=0.0
 var manual:=false
 var seed_value:=19
 var dragging:=false
@@ -23,6 +25,12 @@ var drag_power:=0.0
 
 func _ready()->void:
 	table=JSON.parse_string(bridge.get_table_json())
+	var curve:=Curve2D.new()
+	var nodes:=PackedVector2Array([Vector2(82,246),Vector2(54,186),Vector2(47,117),Vector2(32,164),Vector2(40,374),Vector2(98,433)])
+	for i in nodes.size():
+		var tangent:=(nodes[mini(i+1,5)]-nodes[maxi(0,i-1)])/6.0
+		curve.add_point(nodes[i],-tangent,tangent)
+	for p in curve.get_baked_points():rail.append(point({"x":p.x,"y":p.y}))
 	for lane in table.lanes: lane_points.append(point(lane))
 	for d in table.drops: target_points.append(point(d))
 	cabinet.name="StaticCabinetLayer"
@@ -31,11 +39,15 @@ func _ready()->void:
 		layer.host=self
 		add_child(layer)
 	add_child(audio)
+	if OS.has_feature("web") and OS.get_cmdline_user_args().has("--showcase"):
+		manual=true
+		load("res://scripts/showcase.gd").replay.call_deferred(self)
 	restart()
 
 func restart()->void:
 	if not manual: seed_value=randi()
 	bridge.new_game(seed_value)
+	slow_time=0.0
 	play.tails.clear()
 	play.life.fill(0)
 	dragging=false
@@ -58,9 +70,12 @@ func _process(delta:float)->void:
 	var left:=Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
 	var right:=Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
 	var plunger:=Input.is_key_pressed(KEY_SPACE) or dragging
-	var cues:=bridge.step(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
+	var dt:=delta*0.2 if slow_time>0 else delta
+	slow_time=maxf(0,slow_time-delta)
+	var cues:=bridge.step(dt,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 	if cues==0:return
-	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Barrage","Spinner","Kickback"]
+	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Barrage","Spinner","Kickback","Alarm","Shock"]
+	if cues&(2<<17):slow_time=0.25
 	for i in SOUNDS.size():
 		if cues&(2<<i):audio.play_cue(SOUNDS[i])
 	refresh()

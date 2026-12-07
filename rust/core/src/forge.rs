@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::ops::{Add, Mul, Sub};
 
 pub const DT: f32 = 1.0 / 240.0;
-const GRAVITY: f32 = 650.0;
+const GRAVITY: f32 = 487.5;
 pub const RADIUS: f32 = 5.0;
 const SKIN: f32 = 0.008;
 
@@ -56,9 +56,7 @@ pub const WALLS: &[(Vec2, Vec2)] = &[
     (vec2(294., 48.), vec2(342., 69.)),
     (vec2(342., 69.), vec2(370., 111.)),
     (vec2(370., 111.), vec2(370., 510.)),
-    (vec2(43., 354.), vec2(53., 423.)),
     (vec2(53., 423.), vec2(105., 449.)),
-    (vec2(344., 354.), vec2(330., 423.)),
     (vec2(330., 423.), vec2(273., 449.)),
 ];
 pub const SLINGS: [[Vec2; 3]; 2] = [
@@ -67,7 +65,7 @@ pub const SLINGS: [[Vec2; 3]; 2] = [
 ];
 pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(193., 217.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
-pub const DROPS: [Vec2; 3] = [vec2(71., 286.), vec2(87., 301.), vec2(103., 316.)];
+pub const DROPS: [Vec2; 3] = [vec2(174., 270.), vec2(193., 275.), vec2(212., 270.)];
 pub const SPINNER: Vec2 = vec2(44., 254.);
 pub const SAUCER: Vec2 = vec2(276., 213.);
 pub const POST: Vec2 = vec2(190., 490.);
@@ -83,7 +81,7 @@ pub const ORBIT: Vec2 = vec2(323., 202.);
 pub const GATE: [Vec2; 2] = [vec2(370., 135.), vec2(405., 124.)];
 pub const FEED: Vec2 = vec2(392., 458.);
 pub const PIVOTS: [Vec2; 3] = [vec2(105., 449.), vec2(273., 449.), vec2(321., 298.)];
-const LENGTH: [f32; 3] = [73., 73., 54.];
+const LENGTH: [f32; 3] = [78.8, 78.8, 54.];
 pub const FLIP_RADIUS: f32 = 5.5;
 pub fn lift_flippers(old: [f32; 3], left: bool, right: bool) -> [f32; 3] {
     std::array::from_fn(|i| {
@@ -452,7 +450,7 @@ impl Ball {
                 self.track(Mode::LeftOrbit);
                 break;
             }
-            if crosses(prev, self.p, RAMP, 31., true) && self.vel.y < -480. {
+            if crosses(prev, self.p, RAMP, 35., true) && self.vel.y < -480. {
                 self.track(Mode::Ramp);
                 hits.push(Hit::Ramp);
                 break;
@@ -470,7 +468,7 @@ impl Ball {
                 hits.push(Hit::Ramp);
                 break;
             }
-            if crosses(prev, self.p, ORBIT, 38., true) && self.vel.y < -110. {
+            if crosses(prev, self.p, ORBIT, 42., true) && self.vel.y < -110. {
                 self.approaching_gate = true;
                 let midpoint = (HINGE + gate_tip(self.gate_angle)) * 0.5;
                 self.vel = (midpoint - self.p).unit() * self.vel.len().max(320.);
@@ -542,6 +540,17 @@ impl Ball {
             let speed = self.vel.len();
             if speed > 1500. {
                 self.vel = self.vel * (1500. / speed);
+            }
+        }
+        // A contact jam may exhaust the solver budget while a bat is still rotating.
+        // Resolve its final pose before handing the ball to the next substep.
+        for (i, &lift) in new.iter().enumerate() {
+            if lift != old[i] {
+                let offset = distance_to_segment(self.p, PIVOTS[i], tip(i, lift));
+                let penetration = RADIUS + FLIP_RADIUS - offset.len();
+                if penetration > 0. {
+                    self.p = self.p + offset.unit() * (penetration + SKIN);
+                }
             }
         }
         self.slow = if self.vel.len() < 40. {

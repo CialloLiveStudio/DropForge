@@ -68,6 +68,7 @@ impl DropForgeBridge {
                 if let Some(i) = [
                     "Plunge", "Clack", "Pop", "Ramp", "Orbit", "Barrage", "Multi", "Drain",
                     "Skill", "Sling", "Charge", "Pulse", "Drop", "Meteor", "Spinner", "Kickback",
+                    "Alarm", "Shock",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)

@@ -1,7 +1,7 @@
 extends "res://scripts/forge_art.gd"
 func _draw()->void:
 	var s:PackedFloat32Array=host.data
-	label(14,134,"Wave %d/5"%int(s[2]),24)
+	label(14,134,"Flag %d/5"%int(s[2]),24)
 	for i in 2:
 		var hp:=s[3+i]
 		var limit:=100.0 if i==0 else s[5]
@@ -39,7 +39,16 @@ func _draw()->void:
 		draw_circle(Vector2(890+21*i,474),5,GOLD if lit else STEEL)
 	if s[8]>0: box(688,312-s[8]*85,8,s[8]*85,GOLD)
 	for i in ceili(s[10]/60):box(178,35+i*7,38,3,MINT)
-	for i in int(s[-2]):box(725,35+i*7,38,3,GOLD)
+	label(632,409,"军团战旗   ×%02d"%int(s[-6]),13,GOLD)
+	for i in 2:
+		draw_circle(Vector2(216+i*14,445),5,MINT if i<int(s[-5]) else STEEL)
+	var progress:=(s[2]-s[4]/s[5])/5.0
+	box(168,522,624,14,PANEL)
+	box(168,522,624*progress,14,STEEL)
+	for i in 5:
+		var x:=170+124.8*i
+		line(x,523,x,535,MINT if i<s[2] else STEEL,2)
+		label(x+6,533,"FLAG  %d"%(i+1),10,PAPER if i<s[2] else STEEL)
 	var phase:=int(s[1])
 	if phase==0:return
 	box(213,154,534,205,INK)

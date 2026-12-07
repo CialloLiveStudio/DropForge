@@ -221,28 +221,8 @@ impl Game {
         self.offers.clear();
         self.wave += 1;
         self.phase = Phase::Battle;
-        self.balls.clear();
-        self.magazine = [Ammo::Standard; 3].into();
-        self.reload = 0;
-        self.emergency = 0;
         self.milestones = 0;
-        self.kickback = true;
-        self.post_timer = 0;
-        self.post_hits = 0;
-        self.lock_lit = false;
-        self.gate_angle = 0.;
-        self.lanes = [false; 3];
-        self.drops = [false; 3];
-        self.feedback.clear();
-        self.embers.clear();
-        self.kicker_flash = 0;
-        self.multiball = false;
-        self.power = 0.;
-        self.save = 0;
-        self.spinner_speed = 0.;
-        self.last = Input::default();
-        self.chamber();
-        self.battle = Battle::new(self.wave, self.battle.camp_hp);
+        self.battle.next_flag(self.wave);
         true
     }
     pub fn step(&mut self, input: Input) -> &[Event] {
@@ -310,7 +290,7 @@ impl Game {
             } else if self.last.plunge {
                 self.magazine.pop_front();
                 self.balls[0].launch(self.power);
-                self.save = 240;
+                self.save = 360;
                 self.power = 0.;
                 self.emit("Plunge", FEED, None);
             }
@@ -351,28 +331,27 @@ impl Game {
                 self.reload = 270;
             }
         }
+        let fuses = self.battle.fuses;
+        let alarm = self.battle.danger;
         self.battle.step(self.wave, &mut self.rng);
+        if self.battle.fuses < fuses {
+            self.emit("Shock", vec2(CAMP, GROUND), None);
+        }
+        if self.battle.danger && (!alarm || self.frame.is_multiple_of(60)) {
+            self.emit("Alarm", vec2(CAMP, GROUND), None);
+        }
         for i in 0..self.battle.deaths.len() {
             let (kind, x, allied_kill) = self.battle.deaths[i];
             if matches!(kind, Kind::Guard | Kind::Troll) {
                 self.reward(Ammo::Standard, x);
-            } else if allied_kill
-                && self.reload == 0
-                && self.balls.is_empty()
-                && self.magazine.is_empty()
+            }
+            if allied_kill && self.reload == 0 && self.balls.is_empty() && self.magazine.is_empty()
             {
                 self.emergency += 36;
             }
         }
-        for (i, progress) in [0.45, 0.75].into_iter().enumerate() {
-            let x = CAMP + (OUTPOST - CAMP) * progress;
-            if self.milestones & (1 << i) == 0
-                && self
-                    .battle
-                    .units
-                    .iter()
-                    .any(|u| u.ally && u.fall == 0 && u.x >= x)
-            {
+        for (i, x) in CRATES.into_iter().enumerate() {
+            if self.milestones & (1 << i) == 0 && self.battle.crates[i] <= 0. {
                 self.milestones |= 1 << i;
                 self.reward([Ammo::Gold, Ammo::Flame][i], x);
             }
@@ -383,7 +362,10 @@ impl Game {
         self.chamber();
         if self.battle.camp_hp <= 0. {
             self.phase = Phase::Defeat
-        } else if self.battle.remaining == 0 && self.battle.outpost_hp <= 0. {
+        } else if self.battle.remaining == 0 {
+            for _ in 0..2 {
+                self.reward(Ammo::Standard, CAMP);
+            }
             if self.wave == 5 {
                 self.phase = Phase::Victory
             } else {
@@ -439,10 +421,10 @@ impl Game {
                 if let Some(b) = self.balls.iter_mut().find(|b| b.id == self.spin_owner) {
                     b.points = b.points.saturating_add(1);
                 }
-                self.unit(Kind::Vanguard, screen_x(SPINNER.x));
-                let u = self.battle.units.last_mut().unwrap();
-                u.fall = 30;
-                u.origin_y = screen_y(SPINNER.y);
+                if let Some(u) = self.unit(Kind::Vanguard, screen_x(SPINNER.x)) {
+                    u.fall = 30;
+                    u.origin_y = screen_y(SPINNER.y);
+                }
             }
         }
     }
@@ -476,16 +458,33 @@ impl Game {
         self.multiplier = level;
         self.metrics.max_multiplier = self.metrics.max_multiplier.max(level);
     }
-    fn unit(&mut self, kind: Kind, x: f32) {
+    fn at_cap(&mut self, hero: bool) -> bool {
+        if self
+            .battle
+            .units
+            .iter()
+            .filter(|u| u.ally && (u.tier > 0) == hero && u.hp > 0.)
+            .count()
+            < if hero { 8 } else { 36 }
+        {
+            return false;
+        }
+        self.battle.banner = (self.battle.banner + 1).min(20);
+        true
+    }
+    fn unit(&mut self, kind: Kind, x: f32) -> Option<&mut Unit> {
+        if self.at_cap(false) {
+            return None;
+        }
         let scale =
             UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 2.8 } else { 0.75 };
         self.battle.spawn(kind, x, scale, &self.modules);
         self.metrics.units += 1;
+        self.battle.units.last_mut()
     }
     fn handle(&mut self, ball: usize, h: Hit) {
         match h {
             Hit::Flip(i) => {
-                self.battle.intercept = (self.battle.intercept + 1).min(3);
                 self.emit("Flip", tip(i, self.lift[i]), None);
             }
             Hit::Lane(i, launch) => {
@@ -591,11 +590,11 @@ impl Game {
         }
         self.combo += 1;
         let x = screen_x(at.x);
-        self.unit(m.kind(), x);
-        let u = self.battle.units.last_mut().unwrap();
-        u.fall = 30;
-        u.origin_y = screen_y(at.y);
-        u.traits = m.affix();
+        if let Some(u) = self.unit(m.kind(), x) {
+            u.fall = 30;
+            u.origin_y = screen_y(at.y);
+            u.traits = m.affix();
+        }
         self.emit(["Pop", "Ramp", "Drop", "Sling"][bay], at, Some(x));
         match m {
             Module::Bumper => self.metrics.bumpers += 1,
@@ -670,6 +669,9 @@ impl Game {
         }
     }
     fn hero(&mut self, b: &Ball, x: f32, meteor: bool) {
+        if self.at_cap(true) {
+            return;
+        }
         let tier = b.tier();
         self.battle.spawn(
             Kind::Elite,

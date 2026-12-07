@@ -3,7 +3,8 @@ use Kind::*;
 use serde::Serialize;
 
 pub const CAMP: f32 = 225.;
-pub const OUTPOST: f32 = 735.;
+pub const OUTPOST: f32 = 780.;
+pub const CRATES: [f32; 2] = [453., 605.];
 pub const GROUND: f32 = 494.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -26,6 +27,7 @@ pub enum Kind {
     Raider,
     Runner,
     Warden,
+    Hexer,
 }
 #[derive(Clone, Copy)]
 struct Stats {
@@ -46,7 +48,7 @@ impl Kind {
             Sapper => (20., 38., 108., 18., 1, 0.),
             Goblin => (32., 6., 49., 15., 49, 0.),
             Guard => (88., 12., 32., 21., 54, 0.70),
-            Archer => (32., 7., 29., 170., 72, 0.),
+            Archer | Hexer => (32., 7., 29., 170., 72, 0.),
             Berserker => (47., 11., 83., 18., 33, 0.08),
             Troll => (320., 28., 31., 29., 74, 0.35),
         };
@@ -60,7 +62,7 @@ impl Kind {
         }
     }
     fn allied(self) -> bool {
-        !matches!(self, Goblin | Guard | Archer | Berserker | Troll)
+        !matches!(self, Goblin | Guard | Archer | Hexer | Berserker | Troll)
     }
 }
 pub const WAVES: [&[Kind]; 5] = [
@@ -69,13 +71,13 @@ pub const WAVES: [&[Kind]; 5] = [
     ],
     &[Guard, Goblin, Goblin, Guard, Goblin, Guard, Goblin, Goblin],
     &[
-        Guard, Archer, Goblin, Archer, Guard, Goblin, Archer, Guard, Archer,
+        Guard, Archer, Goblin, Hexer, Guard, Goblin, Archer, Guard, Hexer,
     ],
     &[
-        Guard, Berserker, Archer, Guard, Archer, Berserker, Berserker, Guard, Archer, Berserker,
+        Guard, Berserker, Archer, Guard, Archer, Berserker, Berserker, Guard, Hexer, Berserker,
     ],
     &[
-        Troll, Archer, Berserker, Guard, Archer, Guard, Berserker, Archer, Guard, Berserker, Archer,
+        Guard, Archer, Berserker, Guard, Archer, Guard, Berserker, Hexer, Guard, Berserker, Archer,
     ],
 ];
 #[derive(Clone, Debug, Serialize)]
@@ -87,6 +89,8 @@ pub struct Unit {
     pub hp: f32,
     pub max_hp: f32,
     pub atk: f32,
+    pub rally: bool,
+    pub siege: bool,
     pub shield: u16,
     pub burn: u16,
     pub poison: Vec<u16>,
@@ -129,33 +133,66 @@ pub struct Battle {
     pub units: Vec<Unit>,
     pub shots: Vec<Shot>,
     pub camp_hp: f32,
-    pub outpost_hp: f32,
-    pub max_hp: f32,
+    pub quota: usize,
+    pub banner: u8,
+    pub fuses: u8,
+    pub shock: u8,
+    pub invulnerable: u8,
+    pub danger: bool,
+    pub crates: [f32; 2],
     pub remaining: usize,
     pub elapsed: u32,
-    pub intercept: u8,
+
     next_spawn: u32,
     spawned: usize,
     next_id: u32,
 }
 impl Battle {
     pub fn new(wave: usize, camp_hp: f32) -> Self {
-        let hp = 45. + 10. * wave as f32;
+        let quota = Self::quota(wave);
         Self {
             bursts: vec![],
             deaths: vec![],
             units: vec![],
             shots: vec![],
             camp_hp,
-            outpost_hp: hp,
-            max_hp: hp,
-            remaining: WAVES[wave - 1].len(),
+            quota,
+            banner: 0,
+            fuses: 2,
+            shock: 0,
+            invulnerable: 0,
+            danger: false,
+            crates: [12.; 2],
+            remaining: quota,
             elapsed: 0,
-            intercept: 0,
             next_spawn: 0,
             spawned: 0,
             next_id: 0,
         }
+    }
+    fn quota(wave: usize) -> usize {
+        [20, 28, 36, 44, 54][wave - 1]
+    }
+    pub fn next_flag(&mut self, wave: usize) {
+        self.elapsed = 0;
+        self.spawned = 0;
+        self.next_spawn = 0;
+        self.quota = Self::quota(wave);
+        self.remaining = self.quota;
+        self.crates = [12.; 2];
+        for u in &mut self.units {
+            u.rally = u.ally;
+            u.hp = (u.hp + u.max_hp * 0.25).min(u.max_hp);
+        }
+    }
+    pub fn clash(&self) -> f32 {
+        let enemy = self.frontline();
+        let nearest = self
+            .units
+            .iter()
+            .filter(|u| u.ally && u.fall == 0)
+            .min_by(|a, b| (a.x - enemy).abs().total_cmp(&(b.x - enemy).abs()));
+        (nearest.map_or(CAMP, |u| u.x) + enemy) * 0.5
     }
     pub fn spawn(&mut self, kind: Kind, x: f32, mult: f32, _mods: &Modules) {
         let s = kind.stats();
@@ -168,6 +205,8 @@ impl Battle {
             hp,
             max_hp: hp,
             atk: s.atk * mult,
+            rally: false,
+            siege: false,
             shield: 0,
             burn: 0,
             poison: vec![],
@@ -220,6 +259,11 @@ impl Battle {
                 fire: burn > 0,
             });
         }
+        for (hp, x) in self.crates.iter_mut().zip(CRATES) {
+            if (x - center).abs() <= radius {
+                *hp -= damage;
+            }
+        }
         for u in &mut self.units {
             if !u.ally && (u.x - center).abs() <= radius {
                 u.hp -= damage;
@@ -239,25 +283,40 @@ impl Battle {
             u.cabinet_kill = u.hp <= 0.;
         }
         let roster = WAVES[wave - 1];
-        if self.elapsed >= self.next_spawn && self.spawned < roster.len() {
-            let k = roster[self.spawned];
-            self.spawn(k, OUTPOST - 12., 1.55, &Modules::default());
+        let old_hp = self.camp_hp;
+        self.shock = self.shock.saturating_sub(1);
+        self.invulnerable = self.invulnerable.saturating_sub(1);
+        if self.elapsed >= self.next_spawn && self.spawned < self.quota {
+            let k = if wave == 5 && self.spawned + 1 == self.quota {
+                Troll
+            } else {
+                roster[self.spawned % roster.len()]
+            };
+            let scale = if k == Troll {
+                8.
+            } else {
+                1.55 + 0.20 * wave as f32
+            };
+            self.spawn(k, OUTPOST, scale, &Modules::default());
+            // Siege rams charge the gate through the line. Their crew has a single strike.
+            if self.spawned % 10 == 7 {
+                let ram = self.units.last_mut().unwrap();
+                ram.kind = Guard;
+                ram.siege = true;
+                ram.max_hp = 16000. + 1500. * wave as f32;
+                ram.hp = ram.max_hp;
+                ram.speed = 115.;
+                ram.atk = 21.5;
+            }
             self.spawned += 1;
-            self.next_spawn += 68 + rng.below(24);
+            let interval = if self.spawned < self.quota * 3 / 4 {
+                2700
+            } else {
+                900
+            };
+            self.next_spawn += interval / self.quota as u32 + rng.below(6);
         }
         self.elapsed += 1;
-        // A defended outpost fires a siege shell every eight seconds.
-        if self.elapsed.is_multiple_of(480) && self.outpost_hp > 0. {
-            self.camp_hp = (self.camp_hp - (23. - 5.5 * self.intercept as f32)).max(0.);
-            self.intercept = 0;
-            self.shots.push(Shot {
-                from: OUTPOST,
-                to: CAMP,
-                ally: false,
-                ticks: 18,
-                fan: 0,
-            });
-        }
         self.bursts.retain_mut(|b| {
             b.ticks -= 1;
             b.ticks > 0
@@ -338,6 +397,31 @@ impl Battle {
                 self.units[i].frenzy = self.units[i].frenzy.saturating_sub(1);
             }
         }
+        let lethal = self.camp_hp <= 0. && self.fuses == 1;
+        if lethal || (self.camp_hp < 50. && self.fuses == 2) {
+            if lethal {
+                self.camp_hp = 15.;
+                self.invulnerable = 90;
+                self.fuses = 0;
+            } else {
+                self.camp_hp = self.camp_hp.max(1.);
+                self.fuses = 1;
+            }
+            self.shock = 36;
+            for u in &mut self.units {
+                if !u.ally && u.x <= 506. {
+                    u.x = 510. + (u.x - CAMP).max(0.) * 0.35;
+                    u.hp -= 84.;
+                    u.stun = 150;
+                }
+            }
+        }
+        self.danger = self.camp_hp < old_hp
+            || self.shock > 0
+            || self
+                .units
+                .iter()
+                .any(|u| !u.ally && u.hp > 0. && u.x <= 365.);
         self.deaths.clear();
         self.units.retain(|u| {
             if !u.ally && u.hp <= 0. {
@@ -345,10 +429,42 @@ impl Battle {
             }
             u.hp > 0.
         });
-        self.remaining =
-            roster.len() - self.spawned + self.units.iter().filter(|u| !u.ally).count();
+        self.remaining = self.quota - self.spawned + self.units.iter().filter(|u| !u.ally).count();
     }
     fn act(&mut self, i: usize) {
+        let u = &self.units[i];
+        if u.rally {
+            let dest = 380. + (u.id % 81) as f32;
+            if self.elapsed <= 300 && (dest - u.x).abs() > 2. {
+                self.units[i].x += (dest - u.x).clamp(-1.5, 1.5);
+                return;
+            }
+            self.units[i].rally = false;
+        }
+        let u = &self.units[i];
+        if u.ally && u.cooldown == 0 {
+            for (hp, x) in self.crates.iter_mut().zip(CRATES) {
+                if *hp > 0. && (x - u.x).abs() <= u.kind.stats().range {
+                    *hp -= u.atk;
+                    self.units[i].cooldown = u.period;
+                    return;
+                }
+            }
+        }
+        let separation = self
+            .units
+            .iter()
+            .filter(|t| t.id != u.id && t.ally == u.ally && t.fall == 0 && (t.x - u.x).abs() < 9.)
+            .map(|t| {
+                if (u.x, u.id) < (t.x, t.id) {
+                    -0.13
+                } else {
+                    0.13
+                }
+            })
+            .sum::<f32>()
+            .clamp(-0.48, 0.48);
+        self.units[i].x = (self.units[i].x + separation).clamp(CAMP, OUTPOST);
         let u = &self.units[i];
         let target = self
             .units
@@ -356,13 +472,16 @@ impl Battle {
             .enumerate()
             .filter(|(_, t)| t.ally != u.ally && t.hp > 0. && t.fall == 0)
             .min_by(|(_, a), (_, b)| (a.x - u.x).abs().total_cmp(&(b.x - u.x).abs()))
-            .map(|(j, _)| j);
+            .map(|(j, _)| j)
+            .filter(|_| !u.siege);
         let x = u.x;
         let k = u.kind;
         let ally = u.ally;
-        let dest = target
-            .map(|j| self.units[j].x)
-            .unwrap_or(if ally { OUTPOST } else { CAMP });
+        let dest = target.map(|j| self.units[j].x).unwrap_or(if ally {
+            380. + (u.id % 81) as f32
+        } else {
+            CAMP
+        });
         let affix = u.traits | u.aura;
         let strength = if u.tier >= 4 {
             3.
@@ -376,36 +495,40 @@ impl Battle {
         } else {
             k.stats().range
         } * u.quality;
+        let banner = if ally {
+            1. + self.banner as f32 * 0.03
+        } else {
+            1.
+        };
+        let range = if target.is_none() { 5. } else { range };
         if (dest - x).abs() > range {
-            // Archers hold the far ridge and lob arrows at camp from their backline.
-            if !(k == Archer && x < OUTPOST - 115. && target.is_none()) {
-                let speed = u.speed
-                    * u.quality
-                    * (if u.frenzy > 0 || affix & 2048 != 0 {
-                        1.4
-                    } else {
-                        1.
-                    })
-                    * (if affix & 512 != 0 { 1.4 } else { 1. })
-                    * (if u.poison.is_empty() && u.chill == 0 {
-                        1.
-                    } else {
-                        0.7
-                    })
-                    * (if u.shield > 0 { 1.4 } else { 1. })
-                    / 60.;
-                self.units[i].x += (dest - x).clamp(-speed, speed);
-                if k == Archer {
-                    self.units[i].x = self.units[i].x.max(OUTPOST - 116.);
-                }
-                return;
-            }
+            let speed = u.speed
+                * u.quality
+                * (if u.frenzy > 0 || affix & 2048 != 0 {
+                    1.4
+                } else {
+                    1.
+                })
+                * (if affix & 512 != 0 { 1.4 } else { 1. })
+                * (if u.poison.is_empty() && u.chill == 0 {
+                    1.
+                } else {
+                    0.7
+                })
+                * (if u.shield > 0 { 1.4 } else { 1. })
+                / 60.;
+            self.units[i].x += (dest - x).clamp(-speed, speed);
+            return;
+        }
+        if ally && target.is_none() {
+            return;
         }
         if u.cooldown > 0 {
             return;
         }
         let (power, volley, venom, period) = (
             u.atk
+                * banner
                 * (if affix & 257 != 0 {
                     1. + 0.25 * strength
                 } else {
@@ -414,6 +537,7 @@ impl Battle {
             u.volley + u8::from(affix & 128 != 0) * strength as u8,
             u.venom + u8::from(affix & 4 != 0) * strength as u8,
             (u.period as f32
+                / banner
                 / u.quality
                 / if u.frenzy > 0 || affix & 2048 != 0 {
                     1.4
@@ -483,10 +607,19 @@ impl Battle {
             } else if k != Sapper {
                 hit(&mut self.units[j]);
             }
-        } else if ally {
-            self.outpost_hp = (self.outpost_hp - power).max(0.);
-        } else {
-            self.camp_hp = (self.camp_hp - power).max(0.);
+        } else if !ally && self.invulnerable == 0 {
+            self.camp_hp = (self.camp_hp
+                - power
+                    * if self.units[i].siege {
+                        self.units[i].hp / self.units[i].max_hp
+                    } else {
+                        1.
+                    })
+            .max(0.);
+            if self.units[i].siege {
+                self.units[i].hp = 0.;
+                self.units[i].cabinet_kill = true;
+            }
         }
     }
 }

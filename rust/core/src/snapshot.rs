@@ -8,8 +8,8 @@ impl Game {
             self.phase as usize as f32,
             self.wave as f32,
             self.battle.camp_hp,
-            self.battle.outpost_hp,
-            self.battle.max_hp,
+            self.battle.remaining as f32,
+            self.battle.quota as f32,
             self.multiplier as f32,
             self.lock_lit as u8 as f32,
             self.power,
@@ -59,7 +59,17 @@ impl Game {
         }
         for u in &self.battle.units {
             let progress = 1. - u.fall as f32 / 30.;
-            let y = u.origin_y + (GROUND - u.origin_y) * progress * progress;
+            let lane = if u.tier > 0 {
+                11.
+            } else if matches!(
+                u.kind,
+                Kind::Hexer | Kind::Archer | Kind::Ranger | Kind::Mage | Kind::Bombardier
+            ) {
+                -11.
+            } else {
+                0.
+            };
+            let y = u.origin_y + (GROUND + lane - u.origin_y) * progress * progress;
             out.extend([
                 if u.meteor {
                     screen_x(POD.x) + (u.x - screen_x(POD.x)) * progress
@@ -116,13 +126,17 @@ impl Game {
             out.extend([screen_x(p.x), screen_y(p.y), age as f32]);
         }
         for u in &self.battle.units {
-            out.extend([u.frenzy as f32, (u.traits & 1024 != 0) as u8 as f32]);
+            out.extend([u.frenzy as f32, u.traits as f32]);
         }
         out.push(self.metrics.multiballs as f32);
         out.push(self.kicker_flash as f32);
         // Scalar HUD tail after variable-size entity sections.
         out.extend([
-            self.battle.intercept as f32,
+            self.battle.banner as f32,
+            self.battle.fuses as f32,
+            self.battle.shock as f32,
+            self.battle.danger as u8 as f32,
+            self.battle.clash(),
             self.lanes
                 .iter()
                 .enumerate()
