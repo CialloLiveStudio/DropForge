@@ -1,0 +1,5 @@
+/target/
+/dist/
+/godot/.godot/
+/godot/native/*.dll
+/godot/native/*.wasm
