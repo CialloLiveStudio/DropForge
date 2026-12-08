@@ -1,37 +1,40 @@
 extends "res://scripts/forge_art.gd"
 
-const CAPTIONS := ["CLOUDBANK BRIDGE", "ENEMY BACKLINE  /  METEOR", "FRONTLINE  /  STEEL & GLASS", "ORBITAL SUPPORT  /  ULTIMATE"]
-var exhibit:=0
-var closeup:Node2D
+var caption:=Label.new()
+var enlargement:=Sprite2D.new()
+func _ready()->void:
+	enlargement.centered=false
+	add_child(enlargement)
+	caption.add_theme_font_override("font",FONT)
+	caption.add_theme_font_size_override("font_size",14)
+	caption.add_theme_color_override("font_color",GOLD)
+	add_child(caption)
+	reset()
+
+func reset()->void:
+	enlargement.hide()
+	caption.hide()
 
 func present(index:int)->void:
-	if closeup:
-		closeup.hide()
-		closeup.queue_free()
-		closeup=null
-	exhibit=index
-	if index==2:
-		# Reuse the live poses and bring the camera down to the gate for this plate.
-		closeup=Node2D.new()
-		add_child(closeup)
-		sprite("trench_bridge_bg",Vector2(360,846),Vector2(720,308),closeup)
-		var snapshot:PackedFloat32Array=host.data
-		var anim:=forge_offset(snapshot)+5
-		for i:int in [1,3,5]:
-			var original:ArticulatedUnitRig=host.play.units[i]
-			var rig:=preload("res://scripts/articulated_rig.gd").new()
-			closeup.add_child(rig)
-			rig.position=Vector2(368 if i==1 else 510 if i==3 else 141,975)
-			var state:=anim+i*6
-			rig.pose(original.kind,original.height*1.65,i!=3,int(snapshot[state+2]),snapshot[state+3],snapshot[state+4],int(snapshot[state+5]),snapshot[0])
-		var title:=Label.new()
-		title.text=CAPTIONS[index]
-		title.position=Vector2(20,703)
-		title.add_theme_font_override("font",FONT)
-		title.add_theme_font_size_override("font_size",17)
-		closeup.add_child(title)
-	queue_redraw()
+	if index!=1:return
+	await RenderingServer.frame_post_draw
+	var image:=get_viewport().get_texture().get_image()
+	# Enlarge a crop of the live framebuffer, including the real strike poses.
+	var crop:=image.get_region(Rect2i(178,793,436,186))
+	enlargement.texture=ImageTexture.create_from_image(crop)
+	enlargement.position=Vector2(0,692)
+	enlargement.scale=Vector2(720,308)/Vector2(crop.get_size())
+	enlargement.show()
 
-func _draw()->void:
-	label(20,720,CAPTIONS[exhibit],17,PAPER)
-	line(20,729,85,729,GOLD,2)
+
+func shatter_detail(x:float)->void:
+	await RenderingServer.frame_post_draw
+	var image:=get_viewport().get_texture().get_image()
+	var crop:=image.get_region(Rect2i(clampi(roundi(x)-75,0,570),816,150,148))
+	enlargement.texture=ImageTexture.create_from_image(crop)
+	enlargement.position=Vector2(76,355)
+	enlargement.scale=Vector2.ONE*1.25
+	enlargement.show()
+	caption.text="IMPACT  /  +14 FRAMES"
+	caption.position=enlargement.position+Vector2(0,-20)
+	caption.show()

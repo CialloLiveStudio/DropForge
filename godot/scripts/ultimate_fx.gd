@@ -103,9 +103,10 @@ func _draw()->void:
     for i in count:
         var n:=detail+7*i
         if s[n]==0:continue
-        var body:ArticulatedUnitRig=host.play.units[i]
-        var top:=body.position-Vector2(0,body.height+6)
-        stamp("crown_%d"%int(s[n]),top,Vector2(8*s[n],8))
+        var body:AnimatedSprite2D=host.play.units[i]
+        var height:=body.sprite_frames.get_frame_texture(body.animation,body.frame).get_height()*body.scale.y*0.86
+        var top:=body.position-Vector2(0,height+6)
+        label(top.x-9,top.y,"★".repeat(int(s[n])),11,GOLD)
         box(top.x-11,top.y+4,22,2,INK)
         box(top.x-11,top.y+4,22*s[n+2]/100,2,GOLD)
         if s[n+3]>0:label(top.x-18,top.y-6,SKILLS[int(s[n+1])],10,GOLD)
@@ -113,4 +114,4 @@ func _draw()->void:
             var portrait:Texture2D=host.play.registry.textures[8+int(s[n+1])]
             var dims:=portrait.get_size()*40/portrait.get_height()
             draw_texture_rect(portrait,Rect2(top-dims/2-Vector2(0,28),dims),false)
-            stamp("glow_gold",body.position-Vector2(0,19),Vector2(36,75),Color(1,1,1,minf(1,absf(s[n+5])/36)))
+            draw_arc(body.position-Vector2(0,12),19,0,TAU,32,GOLD,1.6)

@@ -14,7 +14,7 @@ const ORANGE := Color("#FF8A2B")
 const GOLD := Color("#FFD875")
 const TIERS := [PAPER,Color("#62bcff"),Color("#d99aff"),GOLD]
 var host
-const ART := "res://assets/art_deco/"
+const ART := "res://assets/art_v21/"
 const RED := Color("#FF3B5C")
 const BRASS := Color("#D9B36C")
 const SPOTLIGHT := -11

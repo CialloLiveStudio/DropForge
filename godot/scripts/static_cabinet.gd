@@ -1,52 +1,56 @@
 extends "res://scripts/forge_art.gd"
 
-var bay_art:=Node2D.new()
-var last_install:=PackedInt32Array()
-
-func caption(parent:Node,x:float,baseline:float,title:String,px:int,color:=PAPER)->void:
-	var l:=Label.new()
-	l.text=title
-	l.add_theme_font_override("font",FONT)
-	l.add_theme_font_size_override("font_size",px)
-	l.add_theme_color_override("font_color",color)
-	l.position=Vector2(x,baseline-FONT.get_ascent(px))
-	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	parent.add_child(l)
+var badges:Array[Sprite2D]=[]
+var labels:Array[Label]=[]
 
 func _ready()->void:
-	sprite("playfield_base",Vector2(360,364),Vector2(720,600),self)
-	sprite("cabinet_frame_glass",Vector2(360,364),Vector2(720,600),self)
-	sprite("trench_bridge_bg",Vector2(360,846),Vector2(720,308),self)
-	sprite("gravity_seam",Vector2(360,678),Vector2(720,28),self)
-	sprite("drop_pod",point(host.table.pod),Vector2(54,58),self)
-	sprite("magnet_disc",point(host.table.saucer),Vector2(34,38),self)
-	sprite("lock",point(host.table.lock),Vector2(34,32),self)
-	for item in [[host.table.pod,"DROP POD"],[host.table.saucer,"MAGNET"],[host.table.lock,"LOCK"]]:
-		var at:=point(item[0])
-		caption(self,at.x-21,at.y-22,item[1],10,BRASS)
-	add_child(bay_art)
+	sprite("playfield_art_hd",Vector2(360,364),Vector2(640,584),self)
+	# Map the painted deck into the three FFI ground lanes at 935, 946 and 957.
+	var bridge:=tex("bridge_bg_hd")
+	var source:=[0.,172.,225.,308.]
+	var dest:=[692.,925.,967.,1000.]
+	for i in 3:
+		var strip:=Sprite2D.new()
+		strip.texture=bridge
+		strip.centered=false
+		strip.region_enabled=true
+		strip.region_rect=Rect2(0,source[i],720,source[i+1]-source[i])
+		strip.position.y=dest[i]
+		strip.scale.y=(dest[i+1]-dest[i])/strip.region_rect.size.y
+		add_child(strip)
+	sprite("cabinet_frame_hd",Vector2(360,520),Vector2(720,1040),self)
+	# Use a narrow strip of painted brass along the simulation's collision rails.
+	var rail_texture:=AtlasTexture.new()
+	rail_texture.atlas=tex("prop_flipper")
+	rail_texture.region=Rect2(104,29,52,12)
+	rail_texture.filter_clip=true
+	var endpoints:PackedVector2Array=host.bridge.rail_segments()
+	for i in range(0,endpoints.size(),2):
+		var rail:=Line2D.new()
+		rail.texture=rail_texture
+		rail.texture_mode=Line2D.LINE_TEXTURE_STRETCH
+		rail.width=3.5
+		rail.antialiased=true
+		rail.points=PackedVector2Array([point(endpoints[i]),point(endpoints[i+1])])
+		add_child(rail)
+	for i in 4:
+		var pos:=point([Vector2(190,248),Vector2(83,211),Vector2(286,292),Vector2(188,363)][i])
+		var badge:=Sprite2D.new()
+		badge.position=pos
+		add_child(badge)
+		badges.append(badge)
+		var title:=Label.new()
+		title.position=pos+Vector2(15,-9)
+		title.add_theme_font_override("font",FONT)
+		title.add_theme_font_size_override("font_size",13)
+		title.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		add_child(title)
+		labels.append(title)
 
 func install(mods:PackedInt32Array)->void:
-	if mods==last_install:return
-	last_install=mods.duplicate()
-	for child in bay_art.get_children():
-		bay_art.remove_child(child)
-		child.queue_free()
 	for i in 4:
-		var at:=point([Vector2(190,248),Vector2(83,211),Vector2(286,292),Vector2(188,363)][i])
 		var hero:=int(host.table.classes[mods[i]])
-		var badge:=Sprite2D.new()
-		badge.texture=host.play.registry.textures[8+hero]
-		badge.position=at
-		badge.scale=Vector2.ONE*29.0/badge.texture.get_height()
-		badge.modulate=Color(CLASS_COLORS[hero],0.67)
-		bay_art.add_child(badge)
-		caption(bay_art,at.x+18,at.y+5,CLASSES[hero],14,CLASS_COLORS[hero])
-	sprite("module_%02d"%mods[1],point(host.table.ramp),Vector2(34,28),bay_art)
-	for side in 2:
-		var key:="sling_%d_%d"%[side,mods[3]-9]
-		var dim:=tex(key).get_size()
-		var tri:PackedVector2Array=host.table.slings[side]
-		var a:=point(tri[0])
-		var b:=point(tri[2])
-		sprite(key,Vector2(minf(a.x,b.x),a.y)-Vector2(3,3)+dim/2,dim,bay_art)
+		badges[i].texture=host.play.registry.textures[8+hero]
+		badges[i].scale=Vector2.ONE*34/badges[i].texture.get_height()
+		labels[i].text=CLASSES[hero]
+		labels[i].modulate=CLASS_COLORS[hero]

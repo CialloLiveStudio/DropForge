@@ -164,6 +164,19 @@ impl DropForgeBridge {
     fn choose(&mut self, slot: i32) -> bool {
         self.game.choose(slot as usize)
     }
+    /// Paired endpoints for the fixed rails. Separate from the stable fixture layout.
+    #[func]
+    fn rail_segments(&self) -> PackedVector2Array {
+        WALLS
+            .iter()
+            .chain(INLANE_GUIDES)
+            .chain(SPLITTER)
+            .copied()
+            .flat_map(|(a, b)| [a, b])
+            .map(|p| Vector2::new(p.x, p.y))
+            .collect()
+    }
+
     #[func]
     fn table_geometry(&self) -> PackedFloat32Array {
         // One-time schema: seven fixtures, three bumper and three lamp centers, three targets,

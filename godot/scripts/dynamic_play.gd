@@ -1,83 +1,36 @@
 extends "res://scripts/forge_art.gd"
 
-var registry:=preload("res://scripts/sprite_registry.gd").new()
-var sparks:=PackedVector2Array()
-var speed:=PackedVector2Array()
-var life:=PackedByteArray()
-var cursor:=0
+var pool:=preload("res://scripts/animated_unit_pool.gd").new()
+var registry=pool.registry
+var units:Array[AnimatedSprite2D]=pool.units
+var bumpers:Array[Sprite2D]=[]
 var tails:Dictionary={}
-var arrows:Array[Sprite2D]=[]
-var halos:Array[Sprite2D]=[]
-var rift:Array[Sprite2D]=[]
-var charged:Sprite2D
-var wave:Sprite2D
-const Rig=preload("res://scripts/articulated_rig.gd")
-var units:Array[ArticulatedUnitRig]=[]
-var visible_units:=0
-var flashes:Array[Sprite2D]=[]
-var pulse:=ShaderMaterial.new()
-var flash:=ShaderMaterial.new()
-var add:=CanvasItemMaterial.new()
-
-func reserve_units(count:int)->void:
-	while units.size()<count:
-		var rig:=Rig.new()
-		rig.hide()
-		add_child(rig)
-		units.append(rig)
+var death_frames:Dictionary={}
+var shadow:=GradientTexture2D.new()
+var fragments:=Node2D.new()
 
 func _ready()->void:
-	Rig.warm_parts()
-	# Ten elites, four heroes, and the entire final flag.
-	reserve_units(39)
-	sparks.resize(64)
-	speed.resize(64)
-	life.resize(64)
-	pulse.shader=preload("res://shaders/glass_pulse.gdshader")
-	flash.shader=preload("res://shaders/hit_flash.gdshader")
-	add.blend_mode=CanvasItemMaterial.BLEND_MODE_ADD
-	for item in host.table.chevrons:
-		var p:=point(item)
-		var glow:=sprite("glow_gold",p,Vector2(54,32),self)
-		glow.material=add
-		glow.show_behind_parent=true
-		halos.append(glow)
-		var arrow:=sprite("chevron_idle",p,Vector2(44,21),self)
-		arrow.show_behind_parent=true
-		arrows.append(arrow)
-	charged=sprite("lock",point(host.table.lock),Vector2(25,20),self)
-	charged.material=pulse
-	charged.show_behind_parent=true
-	for c:Color in [MINT,RED]:
-		var bar:=sprite("rift",Vector2.ZERO,Vector2.ONE,self)
-		bar.modulate=c
-		bar.material=pulse
-		rift.append(bar)
-	wave=sprite("glow_emerald",Vector2.ZERO,Vector2(104,94),self)
-	wave.material=add
-	for i in 4:
-		var f:=sprite("module_00",Vector2.ZERO,Vector2.ONE,self)
-		f.material=flash
-		flashes.append(f)
+	add_child(pool)
+	add_child(fragments)
+	fragments.z_index=4
+	fragments.draw.connect(draw_fragments)
+	var gradient:=Gradient.new()
+	gradient.colors=PackedColorArray([Color(1,1,1,0.62),Color(1,1,1,0)])
+	shadow.gradient=gradient
+	shadow.fill=GradientTexture2D.FILL_RADIAL
+	shadow.fill_from=Vector2(0.5,0.5)
+	shadow.fill_to=Vector2(1,0.5)
+	for p in host.table.pops:
+		bumpers.append(sprite("prop_bumper_idle",point(p),Vector2.ONE,self))
+
+func unit_details(s:PackedFloat32Array)->int:
+	var rewards:=cabinet_offset(s)+14+3*int(s[11])
+	var embers:=rewards+1+3*int(s[rewards])
+	return embers+1+3*int(s[embers])
 
 func update_effects()->void:
 	var s:PackedFloat32Array=host.data
-	pulse.set_shader_parameter("phase",s[0]*0.078)
-	for i in arrows.size():
-		var lit:=int(s[SPOTLIGHT])&(1<<i)
-		arrows[i].texture=tex("chevron_lit" if lit else "chevron_idle")
-		arrows[i].material=pulse if lit else null
-		halos[i].visible=lit!=0 or s[SURGE_TIME]>0
-		halos[i].modulate.a=0.40 if lit else 0.20
-	charged.visible=s[7]>0
-	var split:=clampf(s[-2],4,716)
-	for i in 2:
-		var width:=split-4 if i==0 else 716-split
-		rift[i].position=Vector2(4+width/2 if i==0 else split+width/2,957)
-		rift[i].scale=Vector2(width,5)/rift[i].texture.get_size()
-	wave.visible=s[SURGE_TIME]>0
-	wave.position=Vector2(lerpf(24,696,1-s[SURGE_TIME]/60),927)
-	var seen:=PackedInt32Array()
+	var seen:Dictionary={}
 	for i in int(s[11]):
 		var j:=17+9*i
 		var id:=int(s[j])
@@ -86,253 +39,255 @@ func update_effects()->void:
 		if tail.size()>0 and tail[-1].distance_to(pos)>45:tail.clear()
 		tail.append(pos)
 		if tail.size()>6:tail.remove_at(0)
-		tails[id]=tail
-		seen.append(id)
-	for id in tails.keys():
-		if not seen.has(id):tails.erase(id)
-	for i in life.size():
-		if life[i]>0:
-			life[i]-=1
-			sparks[i]+=speed[i]
-			speed[i].y+=0.10
+		seen[id]=tail
+	tails=seen
 	var bays:=29+int(s[11])*9
-	for i in 4:
-		var j:=bays+6*i
-		var f:=flashes[i]
-		f.visible=s[j+1]>=12
-		if f.visible:
-			f.position=Vector2(s[j+4],s[j+5])
-			f.texture=tex("module_%02d"%int(s[j]))
-			f.scale=Vector2(18,13)/f.texture.get_size()
-	var n:=bays+24
-	var burst:=n+int(s[12])*9+int(s[13])*4
-	for i in int(s[14]):
-		if int(s[burst+2]) in [12,22]:
-			for k in 6:
-				sparks[cursor]=Vector2(s[burst],936)
-				speed[cursor]=Vector2(k-2.5,-1-float(k%3)*0.7)
-				life[cursor]=12
-				cursor=(cursor+1)%life.size()
-		burst+=3
-	var extra:=unit_details(s)
-	var anim_start:=forge_offset(s)+5
+	for bumper in bumpers:
+		var hit:=s[bays+1]/14 if bumper.position.distance_to(Vector2(s[bays+4],s[bays+5]))<2 else 0.
+		bumper.texture=tex("prop_bumper_lit" if hit>0 else "prop_bumper_idle")
+		var radius:float=[15.,13.,17.][int(s[bays])]
+		bumper.scale=(2*radius*Vector2(1.8,1.25)+Vector2(7,-6)*hit)/bumper.texture.get_size()
+		bumper.material=pool.flash if hit>=0.90 else null
+	var unit_start:=bays+24
 	var count:=int(s[12])
-	reserve_units(count)
-	for i in range(count,visible_units):units[i].hide()
-	for i in range(visible_units,count):units[i].show()
-	visible_units=count
+	var anim:=forge_offset(s)+5
+	remember_deaths(s,anim+6*count)
+	fragments.queue_redraw()
+	pool.resize_active(count)
 	for i in count:
-		var u:=units[i]
-		var j:=n+9*i
-		var kind:=int(s[j+2])
-		var tier:=int(s[j+5])
-		var anim:=anim_start+6*i
-		u.position=Vector2(s[j],s[j+1])
-		u.pose(kind,registry.heights[kind],s[j+3]>0,int(s[anim+2]),s[anim+3],s[anim+4],int(s[anim+5]),s[0]+i*13)
-		u.z_index=3 if tier>0 else 2
-
-	# Move the caster sprite along the slash path. The simulation reserves its safe return point.
-	var tail:=extra+12*int(s[12])
+		var j:=unit_start+i*9
+		pool.pose(i,int(s[j+2]),Vector2(s[j],s[j+1]),s[j+3]>0,int(s[anim+2]),s[anim+3],s[j+5]>0)
+		anim+=6
+	var tail:=unit_details(s)+12*count
 	for k in int(s[tail+3]):
 		var z:=tail+4+8*k
 		if int(s[z])!=1 or int(s[z+7])<0:continue
 		var path:=jaunt_path(int(s[z+1]),s[z+2],s[z+3],s[z+4])
 		var progress:=(1-s[z+5]/s[z+6])*(path.size()-1)
-		var j:=mini(int(progress),path.size()-2)
-		units[int(s[z+7])].position=path[j].lerp(path[j+1],fmod(progress,1))
+		var segment:=mini(int(progress),path.size()-2)
+		units[int(s[z+7])].position=path[segment].lerp(path[segment+1],fmod(progress,1))
 
-func unit_details(s:PackedFloat32Array)->int:
-	var rewards:=cabinet_offset(s)+14+3*int(s[11])
-	var embers:=rewards+1+3*int(s[rewards])
-	return embers+1+3*int(s[embers])
+func death_key(s:PackedFloat32Array,j:int)->Vector3:
+	return Vector3(s[0]-s[j+4],s[j+1],s[j+3])
+
+func remember_deaths(s:PackedFloat32Array,events:int)->void:
+	var active:Dictionary={}
+	for i in int(s[events]):
+		var j:=events+1+5*i
+		if int(s[j])!=3:continue
+		var key:=death_key(s,j)
+		var kind:=int(s[j+1])
+		if death_frames.has(key):
+			active[key]=death_frames[key]
+			continue
+		# Death carries archetype and X but no entity ID. Resolve the closest
+		# previous pose before compacted FFI rows reuse those pool slots.
+		var frame:AtlasTexture=registry.textures[kind]
+		var ground:=946.
+		var nearest:=INF
+		for k in pool.used:
+			var body:=units[k]
+			var distance:=absf(body.position.x-s[j+3])
+			if body.sprite_frames==registry.frames[kind] and distance<nearest:
+				frame=body.sprite_frames.get_frame_texture(body.animation,body.frame)
+				ground=body.position.y
+				nearest=distance
+		active[key]=[frame,ground]
+	death_frames=active
+
+func soft(pos:Vector2,size:Vector2,tint:Color)->void:
+	draw_texture_rect(shadow,Rect2(pos-size/2,size),false,tint)
+
+func prop(key:String,pos:Vector2,size:Vector2)->void:
+	soft(pos+Vector2(1,size.y*0.34),size*Vector2(1.1,0.58),Color.BLACK)
+	stamp(key,pos,size)
 
 func _draw()->void:
 	var s:PackedFloat32Array=host.data
-	var c:=cabinet_offset(s)
 	var bats:=17+9*int(s[11])
-	var proj:=Vector2(1.8,1.25)
+	var bays:=bats+12
+	var c:=cabinet_offset(s)
+	var forge:=forge_offset(s)
+	# The painted flipper's pivot is (44,48), and its nose is at (247,49).
 	for i in 3:
 		var j:=bats+4*i
-		var a:=Vector2(s[j],s[j+1])
-		var axis:=((Vector2(s[j+2],s[j+3])-a)/proj).normalized()
-		draw_set_transform_matrix(Transform2D(axis*proj,axis.orthogonal()*proj,a))
-		draw_texture(tex(["flipper_left","flipper_right","flipper_upper"][i]),Vector2(-8,-10))
+		var pivot:=Vector2(s[j],s[j+1])
+		var axis:=Vector2(s[j+2],s[j+3])-pivot
+		var across:=axis.normalized().orthogonal()*(1 if i==0 else -1)
+		draw_set_transform_matrix(Transform2D(axis/203.,across*0.29,pivot+Vector2(1,4)))
+		draw_texture(tex("prop_flipper"),Vector2(-44,-48),Color(0,0,0,0.35))
+		draw_set_transform_matrix(Transform2D(axis/203.,across*0.29,pivot))
+		draw_texture(tex("prop_flipper"),Vector2(-44,-48))
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-	var bays:=bats+12
-	for k in 3:
-		var d:=bays+12
-		var v:Vector2=host.target_points[k]
-		if not int(s[d+3])&(1<<k):
-			stamp("drop_target",v+Vector2(0,3),Vector2(25,32))
-		stamp("ball_t3" if int(s[-1])&(1<<k) else "center_post",host.lane_points[k],Vector2(8,7),MINT if int(s[-1])&(1<<k) else BRASS)
-		if int(s[16])==k:stamp("chevron_lit",host.lane_points[k]-Vector2(0,13),Vector2(13,8))
-	draw_set_transform(point(host.table.spinner),s[c],Vector2.ONE*0.77)
-	draw_texture(tex("windmill"),Vector2(-24,-24))
-	var angle:=float(host.table.arm.x)+s[c+2]*float(host.table.arm.y)
-	var axis:=Vector2(-cos(angle),sin(angle))
-	draw_set_transform_matrix(Transform2D(axis*proj,axis.orthogonal()*proj,point(host.table.hinge)))
-	draw_texture(tex("diverter_gate"),Vector2(-8,-10))
-	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-	stamp("center_post",point(host.table.post),Vector2(22,15) if s[c+3]>0 else Vector2(8,5))
-	stamp("kickback",project_point(Vector2(32,465)),Vector2(16,17),Color.WHITE if s[c+4]>0 else STEEL)
+	for i in 3:
+		var p:Vector2=host.lane_points[i]
+		var lit:=int(s[-1])&(1<<i)
+		stamp("prop_bumper_lit" if lit else "prop_bumper_idle",p,Vector2(17,9))
+		if int(s[16])==i:label(p.x-5,p.y-8,"v",13,GOLD)
+		if not int(s[bays+15])&(1<<i):prop("prop_drop_target",host.target_points[i],Vector2(40,33))
 	for i in 2:
-		if not int(s[c+6])&(1<<i):stamp("supply_crate",Vector2([300,484][i],938),Vector2(32,32))
-	draw_fortress(s,bays)
-	var rewards:=c+14+3*int(s[11])
-	for i in int(s[rewards]):
-		var n:=rewards+1+i*3
-		var t:=s[n+1]/54
-		var pos:=Vector2(s[n],938).lerp(Vector2(650,38),t)-Vector2(0,38*sin(PI*t))
-		stamp("ball_t4",pos,Vector2(8,8))
-	var embers:=rewards+1+3*int(s[rewards])
-	for i in int(s[embers]):
-		var n:=embers+1+i*3
-		stamp("glow_crimson",Vector2(s[n],lerpf(s[n+1],946,pow(s[n+2]/20,1.5))),Vector2(12,27))
+		var tri:PackedVector2Array=host.table.slings[i]
+		var a:=point(tri[0])
+		var b:=point(tri[2])
+		var hit:=s[bays+19]/14 if absf(s[bays+22]-a.x)<85 else 0.
+		var corner:=point(tri[1])
+		var across:=(b-corner)/182.*(1+hit*0.08)
+		var down:=((corner+b)/2-a)/164.*(1-hit*0.06)
+		var origin:=a-across*96-down*13
+		draw_set_transform_matrix(Transform2D(across,down,origin+Vector2(1,3)))
+		draw_texture(tex("prop_slingshot"),Vector2.ZERO,Color(0,0,0,0.38))
+		draw_set_transform_matrix(Transform2D(across,down,origin))
+		draw_texture(tex("prop_slingshot"),Vector2.ZERO)
+		draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+		if int(s[forge+2])&(1<<i):
+			prop("prop_siege_crystal",point([host.table.crystal_left,host.table.crystal_right][i]),Vector2(58,46))
+	for p in bumpers:soft(p.position+Vector2(1,7),p.scale*p.texture.get_size(),Color.BLACK)
+	prop("prop_drop_pod",point(host.table.pod),Vector2(52,45))
+	for key:String in ["lock","saucer","ramp"]:
+		var p:=point(host.table[key])
+		var active:=key=="lock" and s[7]>0
+		prop("prop_drop_pod",p,Vector2(31,23))
+		label(p.x-16,p.y-16,key.to_upper(),10,MINT if active else PAPER)
+	var at:=point(host.table.swivel)
+	draw_set_transform(at,s[forge+3]+PI/2,Vector2.ONE)
+	draw_texture_rect(tex("prop_swivel_cannon"),Rect2(-30,-45,60,60),false)
+	if s[forge+4]>0:draw_dashed_line(Vector2(0,-46),Vector2(0,-136),GOLD,2,7)
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+	draw_set_transform(point(host.table.spinner),s[c],Vector2.ONE)
+	stamp("prop_bumper_idle",Vector2.ZERO,Vector2(25,25))
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+	var angle:=float(host.table.arm.x)+s[c+2]*float(host.table.arm.y)
+	draw_set_transform(point(host.table.hinge),Vector2(-cos(angle)*1.8,sin(angle)*1.25).angle(),Vector2.ONE)
+	draw_texture_rect(tex("prop_flipper"),Rect2(-6,-5,38,11),false)
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+	prop("prop_bumper_idle",point(host.table.post),Vector2(21,16) if s[c+3]>0 else Vector2(8,6))
+	prop("prop_drop_target",point(Vector2(32,465)),Vector2(22,17))
+	for i:int in host.table.chevrons.size():
+		var p:=point(host.table.chevrons[i])
+		var lit:=int(s[SPOTLIGHT])&(1<<i)
+		label(p.x-9,p.y+4,"^",24,MINT if lit else BRASS)
+	draw_triggers(s,c,bays)
+	draw_battle(s,bays,forge)
+	for i in int(s[11]):
+		var j:=17+9*i
+		var pos:=Vector2(s[j+1],s[j+2])
+		var tail:PackedVector2Array=tails[int(s[j])]
+		for k in range(1,tail.size()):draw_line(tail[k-1],tail[k],Color(MINT,0.08*k),1+k*0.4)
+		if int(s[j+7])==MAGNETIC_MODE:soft(point(host.table.pod),Vector2(78,50),MINT)
+		var hold:=s[c+16+3*i]
+		if hold>=0:draw_arc(point(host.table.saucer),15,-PI/2,-PI/2+TAU*hold,18,GOLD,1.2)
+		if int(s[j+7])==0:
+			soft(pos-Vector2(0,58),Vector2(21,125),MINT)
+			for k in 3:label(pos.x-5,pos.y-fmod(s[0]*0.7+k*32,96),"^",17,GOLD)
+		var size:=float(host.table.ball_radius)*2*Vector2(1.8,1.25)
+		prop("prop_ball_chrome",pos,size)
+
+func draw_battle(s:PackedFloat32Array,bays:int,forge:int)->void:
 	var j:=bays+24
-	var extra:=unit_details(s)
 	for i in int(s[12]):
-		var pos:=Vector2(s[j],s[j+1])
-		var ally:=s[j+3]>0
-		var tier:=int(s[j+5])
-		var status:=extra+5*i
-		if s[j+6]>0:
-			var height:=maxf(8,pos.y-s[status+2])
-			var beam_color:=ORANGE if pos.x>480 else MINT
-			draw_line(Vector2(pos.x,minf(664,s[status+2])),Vector2(pos.x,946),Color(beam_color,0.25),12)
-			stamp("glow_gold",pos-Vector2(0,height/2),Vector2(22,height))
-			stamp("slash_emerald",pos-Vector2(2,height/2),Vector2(12,height))
-		if not tier and s[j+4]<0.65:
-			var size:=registry.heights[int(s[j+2])]/40.
-			var bar:=pos-Vector2(11*size,42*size+2)
-			box(bar.x,bar.y,22*size,1.5,INK)
-			box(bar.x,bar.y,22*size*clampf(s[j+4],0,1),1.5,STEEL if ally else Color("#a37976"))
+		var foot:=units[i].position
+		var h:float=registry.heights[int(s[j+2])]
+		soft(Vector2(foot.x,clampf(foot.y,935,957)),Vector2(h*0.7,14),Color.BLACK)
+		if s[j+6]>0:soft(foot-Vector2(0,80),Vector2(24,200),MINT if foot.x<480 else ORANGE)
+		if not int(s[j+5]) and s[j+4]<0.65:
+			var top:=foot-Vector2(12,h+3)
+			draw_line(top,top+Vector2(24,0),INK,2)
+			draw_line(top,top+Vector2(24*s[j+4],0),MINT if s[j+3]>0 else RED,2)
 		j+=9
 	for i in int(s[13]):
 		var t:=1-s[j+2]/12
-		var style:=int(s[j+3])
-		var start:=Vector2(s[j],898)
-		var end:=Vector2(s[j+1],898)
-		if style in [7,8]:
-			stamp("rift",(start+end)/2,Vector2(maxf(2,start.distance_to(end)),3 if style==7 else 1.8),MINT)
-		else:
-			var arc:=42 if style in [5,13,18] else 5
-			draw_set_transform(start.lerp(end,t)-Vector2(0,arc*sin(PI*t)),0 if start.x<end.x else PI,Vector2.ONE)
-			var key:="ball_t2" if style in [4,11] else "ball_t1" if style in [5,13,18] else "arrow"
-			stamp(key,Vector2.ZERO,Vector2(18,5) if key=="arrow" else Vector2(8,8),MINT if style<14 else RED)
-			draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+		var arc:=42 if int(s[j+3]) in [5,13,18] else 5
+		var from:=Vector2(s[j],898)
+		var to:=Vector2(s[j+1],898)
+		var p:=from.lerp(to,t)-Vector2(0,arc*sin(PI*t))
+		if int(s[j+3]) in [7,8]:draw_line(from,to,MINT,2)
+		else:stamp("prop_ball_chrome",p,Vector2(10,7))
 		j+=4
-	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	for i in int(s[14]):
 		var extent:=maxf(8,s[j+1]*(1-s[j+2]/24))
-		stamp("glow_gold",Vector2(s[j],945),Vector2(extent*2,extent*0.55))
+		soft(Vector2(s[j],945),Vector2(extent*2,extent*0.55),GOLD)
 		j+=3
-	for i in life.size():
-		if life[i]>0:stamp("ball_t4",sparks[i],Vector2(2,3))
-	if s[-4]>0:
-		stamp("glow_emerald",Vector2(24+(36-s[-4])*18,912),Vector2(100,82))
-	for i in int(s[11]):
-		j=17+9*i
-		var pos:=Vector2(s[j+1],s[j+2])
-		var tail:PackedVector2Array=tails[int(s[j])]
-		if int(s[j+7])==MAGNETIC_MODE:
-			stamp("glow_emerald",point(host.table.pod),Vector2(78,50))
-		var hold:=s[c+16+3*i]
-		if hold>=0:
-			draw_arc(point(host.table.saucer),15,-PI/2,-PI/2+TAU*hold,18,GOLD,1.2)
-		for k in range(1,tail.size()):
-			draw_line(tail[k-1],tail[k],Color(MINT,0.06+k*0.055),1+k*0.4)
-		if int(s[j+7])==0 and s[extra+12*int(s[12])]>0:
-			draw_ready_lane(pos,s[extra+12*int(s[12])+1])
-			pos.y-=1.5+1.5*sin(s[0]*0.08)
-		var size:=float(host.table.ball_radius)*2*Vector2(1.8,1.25)
-		stamp("glow_emerald",pos,size*1.9,CLASS_COLORS[int(s[j+8])])
-		stamp("ball_shadow",pos+Vector2(2,3),size*1.6)
-		stamp("ball_t%d"%int(s[j+3]),pos,size*32/30)
-
-func draw_ready_lane(seat:Vector2,age:float)->void:
-	var breath:=0.5+0.5*cos(age*0.08)
-	box(seat.x-8,seat.y-155,16,153,Color(MINT.lerp(GOLD,breath),0.12+0.1*breath))
-	stamp("glow_emerald",seat-Vector2(0,75),Vector2(21,152),Color(1,1,1,0.48+0.3*breath))
-	stamp("glow_gold",seat-Vector2(0,57),Vector2(16,125))
-	for i in 4:
-		stamp("plunger_chevron",seat-Vector2(0,16+fmod(age*0.73+i*33,132)),Vector2(15,9))
-	stamp("glow_gold",seat,Vector2.ONE*(27+9*breath))
-	if age<33:
-		draw_arc(seat,6+age*0.75,0,TAU,32,Color(GOLD,1-age/33),2)
-
-func draw_fortress(s:PackedFloat32Array,bays:int)->void:
-	var f:=forge_offset(s)
-
-	var angle:=s[f+3]
-	var at:=point(host.table.swivel)
-	draw_set_transform(at,angle,Vector2.ONE)
-	draw_texture_rect(tex("swivel_barrel"),Rect2(-9,-11,49,25),false)
-	if s[f+4]>0:draw_dashed_line(Vector2(41,0),Vector2(137,0),GOLD,2,7)
-	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-	for k in 2:
-		if int(s[f+2])&(1<<k):
-			var pos:=point([host.table.crystal_left,host.table.crystal_right][k])
-			stamp("glow_crimson",pos,Vector2(52,58))
-			stamp("siege_crystal",pos,Vector2(27,38))
-	for item in host.table.pops:
-		var pos:=point(item)
-		var squash:=s[bays+1]/14 if pos.distance_to(Vector2(s[bays+4],s[bays+5]))<2 else 0.0
-		var module:=int(s[bays])
-		var radius:float=[15,13,17][module]
-		var dimensions:=2*radius*Vector2(1.8,1.25)*(64.0/52.0)
-		stamp("module_%02d"%module,pos,dimensions+Vector2(6,-7)*squash)
-	for i in int(s[12]):
-		if s[f+6+6*i]>=0:
-			var j:=bays+24+9*i
-			var height:=registry.heights[int(s[j+2])]
-			var pos:=Vector2(s[j],s[j+1]-height*0.49)
-			draw_arc(pos,height*0.54,0,TAU,12,Color(RED,0.65),3)
-	var events:=f+5+6*int(s[12])
+	var events:=forge+5+6*int(s[12])
 	for i in int(s[events]):
-		var j:=events+1+5*i
+		j=events+1+5*i
 		var kind:=int(s[j])
 		var age:=s[j+4]
 		var target:=Vector2(s[j+3],946)
 		var origin:=Vector2(target.x,s[j+2])
 		var t:=clampf(age/18,0,1)
-		if kind==0:
-			draw_line(origin,target,Color(MINT,0.18*(1-t)),2)
-			stamp("mortar_shell",origin.lerp(target,t*t),Vector2(18,28))
-		elif kind in [1,2]:
-			draw_line(origin,target,Color(MINT,0.48*(1-t)),(14 if kind==1 else 38)*(1-t)+1)
-			draw_line(origin,target,Color(PAPER,1-t),2)
-			stamp("glow_emerald",target,Vector2(90,48)*(1-t))
-		elif kind==3:
-			shards(target,age,int(s[j+1]))
-		elif kind==5:
-			shards(Vector2(s[j+1],s[j+2]),age,-1)
-		elif kind==6:
-			label(302,412,"BANK CLEAR",15,GOLD)
-		elif kind==7:
-			var mote:=Vector2(s[j+1],936).lerp(target-Vector2(0,38),t)
-			stamp("glow_emerald",mote,Vector2(70,58)*(1-t*0.8))
-		elif kind==8 and age<30:
-			var landing:=age/30.0
-			draw_line(origin,target,Color(ORANGE if target.x>480 else MINT,0.30),8)
-			stamp("mortar_shell",origin.lerp(target,landing*landing),Vector2(22,37))
+		match kind:
+			0,8:
+				var landing:=clampf(age/30,0,1) if kind==8 else t
+				draw_line(origin,target,Color(ORANGE if target.x>480 else MINT,0.3),4)
+				stamp("prop_drop_pod",origin.lerp(target,landing*landing),Vector2(22,32))
+			1,2:
+				draw_line(origin,target,Color(MINT,0.55*(1-t)),(14 if kind==1 else 38)*(1-t)+1)
+				draw_line(origin,target,Color(PAPER,1-t),2)
+			6:label(302,412,"BANK CLEAR",15,GOLD)
+			7:soft(Vector2(s[j+1],936).lerp(target-Vector2(0,38),t),Vector2(70,58)*(1-t*0.8),MINT)
 
-func shards(at:Vector2,age:float,body:int)->void:
-	for i in 10:
-		var t:=age/60.0
-		var velocity:=150.0+9*(i%4)
-		var gravity:=1100.0
-		var flight:=2*velocity/gravity
-		var u:=t
-		for bounce in 2:
-			if u<flight:break
-			u-=flight
-			velocity*=0.48
-			flight*=0.48
-		u=minf(u,flight)
-		var pos:=at+Vector2((i-4.5)*22*t,-velocity*u+gravity*u*u/2)
-		draw_set_transform(pos,t*(i+2),Vector2.ONE)
-		var tint:=Color(1,1,1,maxf(0,1-age/48))
-		if body>=0 and i<2:
-			draw_texture_rect(Rig.part_texture(body,"torso" if i==0 else "weapon_arm"),Rect2(-23,-19,46,38),false,tint)
-		else:stamp("shard",Vector2.ZERO,Vector2(9,13),tint.darkened(0.64) if i%2 else tint)
-	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+func draw_fragments()->void:
+	var s:PackedFloat32Array=host.data
+	if s.is_empty():return
+	var events:=forge_offset(s)+5+6*int(s[12])
+	for i in int(s[events]):
+		var j:=events+1+5*i
+		if int(s[j])==3:
+			var pose:Array=death_frames[death_key(s,j)]
+			draw_shards(Vector2(s[j+3],pose[1]),s[j+4],pose[0],registry.heights[int(s[j+1])])
+		elif int(s[j])==5:
+			draw_shards(Vector2(s[j+1],s[j+2]),s[j+4],null,46)
+
+# Seven triangles tile the frame exactly. UVs stay in the source strip as
+# each piece moves and spins about its own centroid.
+const BORDER:=[Vector2(0,0),Vector2(0.56,0),Vector2(1,0),Vector2(1,0.62),Vector2(1,1),Vector2(0,1),Vector2(0,0.53)]
+func draw_shards(foot:Vector2,age:float,cell:AtlasTexture,h:float)->void:
+	var texture:=cell.atlas if cell else tex("prop_siege_crystal")
+	var region:=cell.region if cell else Rect2(Vector2.ZERO,texture.get_size())
+	var size:=h/0.86
+	var t:=age/60.
+	var center:=Vector2(0.49,0.56)
+	for i in BORDER.size():
+		var a:Vector2=BORDER[i]
+		var b:Vector2=BORDER[(i+1)%BORDER.size()]
+		var pivot:Vector2=(a+b+center)/3
+		var direction:Vector2=(pivot-center).normalized()
+		var velocity:=direction*(90.+16.*(i%3))-Vector2(0,140)
+		var pos:=foot+(pivot-Vector2(0.5,1-8/region.size.y))*size+velocity*t+Vector2(0,260*t*t)
+		fragments.draw_set_transform(pos,t*(2+i%3)*(1 if i%2 else -1),Vector2.ONE)
+		var vertices:=PackedVector2Array()
+		var uv:=PackedVector2Array()
+		for p:Vector2 in [center,a,b]:
+			vertices.append((p-pivot)*size)
+			uv.append((region.position+p*region.size)/texture.get_size())
+		fragments.draw_polygon(vertices,PackedColorArray([Color(1,1,1,1-smoothstep(20,48,age))]),uv,texture)
+	fragments.draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+
+
+func draw_triggers(s:PackedFloat32Array,c:int,bays:int)->void:
+	for i in 2:
+		if not int(s[c+6])&(1<<i):prop("prop_drop_pod",Vector2([300,484][i],939),Vector2(25,19))
+	var split:=clampf(s[-2],4,716)
+	draw_line(Vector2(4,961),Vector2(split,961),Color(MINT,0.55),2)
+	draw_line(Vector2(split,961),Vector2(716,961),Color(RED,0.55),2)
+	if s[SURGE_TIME]>0:soft(Vector2(lerpf(24,696,1-s[SURGE_TIME]/60),927),Vector2(104,94),MINT)
+	if s[-4]>0:soft(Vector2(24+(36-s[-4])*18,912),Vector2(100,82),MINT)
+	var rewards:=c+14+3*int(s[11])
+	for i in int(s[rewards]):
+		var j:=rewards+1+i*3
+		var t:=s[j+1]/54
+		var pos:=Vector2(s[j],938).lerp(Vector2(650,38),t)-Vector2(0,38*sin(PI*t))
+		stamp("prop_ball_chrome",pos,Vector2(8,8),GOLD)
+	var embers:=rewards+1+3*int(s[rewards])
+	for i in int(s[embers]):
+		var j:=embers+1+i*3
+		soft(Vector2(s[j],lerpf(s[j+1],946,pow(s[j+2]/20,1.5))),Vector2(12,27),RED)
+	for i in range(1,4):
+		var j:=bays+6*i
+		if s[j+1]>0:soft(Vector2(s[j+4],s[j+5]),Vector2(40,38)*s[j+1]/14,GOLD)
+	var forge:=forge_offset(s)
+	for i in int(s[12]):
+		if s[forge+6+6*i]>=0:
+			var foot:=units[i].position
+			var h:float=registry.heights[int(s[bays+26+9*i])]
+			draw_arc(foot-Vector2(0,h*0.49),h*0.54,0,TAU,40,Color(RED,0.65),2)

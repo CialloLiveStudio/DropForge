@@ -1,24 +1,31 @@
 extends RefCounted
 
-const ROOT := "res://assets/sprites_hd/"
+const ROOT := "res://assets/art_v21/"
+# Indexed by Rust Archetype. Both ranged enemy classes share the bow artwork.
+const IDS := ["unit_shield","unit_lancer","unit_striker","unit_archer","unit_frost_mage","unit_mortar","unit_cleric","unit_storm","hero_sniper","hero_berserker","hero_demolisher","hero_frost","hero_paladin","hero_alchemist","enemy_grunt","enemy_heavy","enemy_archer","enemy_hound","enemy_boss","enemy_archer"]
+const heights := [78.,75.,74.,74.,81.,74.,75.,81.,122.,115.,126.,126.,126.,118.,74.,88.,74.,78.,186.,83.]
+var frames:Array[SpriteFrames]=[]
 var textures:Array[Texture2D]=[]
-var heights:=PackedFloat32Array()
 
 func _init()->void:
-    var entries:Array=JSON.parse_string(FileAccess.get_file_as_string(ROOT+"manifest.json"))
-    for spec:Dictionary in entries:
-        var hd_id:String=spec.get("hd_id",spec.id)
-        var path:=ROOT+hd_id+".png"
-        var texture:Texture2D
-        if ResourceLoader.exists(path):
-            texture=ResourceLoader.load(path) as Texture2D
-        if texture==null and FileAccess.file_exists(path):
-            var image:=Image.load_from_file(path)
-            if image and not image.is_empty():
-                texture=ImageTexture.create_from_image(image)
-        if texture==null:
-            texture=load("res://assets/art_deco/"+spec.id+".png")
-        textures.append(texture)
-        var id:=heights.size()
-        heights.append(186 if id==18 else clampf(spec.logical_height*3.2,108,126) if id>=8 and id<14 else clampf(spec.logical_height*3.1,74,88))
-    heights.append(83)
+	var library:Dictionary={}
+	for id:String in IDS:
+		if not library.has(id):
+			var bank:=SpriteFrames.new()
+			bank.remove_animation(&"default")
+			var split:=id.begins_with("hero_") or id=="enemy_boss"
+			for action:String in (["walk","attack"] if split else ["sheet"]):
+				var sheet:=load(ROOT+id+"_"+action+".png") as Texture2D
+				var side:=sheet.get_height()
+				assert(sheet.get_width()==4*side)
+				bank.add_animation(action)
+				for i in 4:
+					var cell:=AtlasTexture.new()
+					cell.atlas=sheet
+					cell.region=Rect2(i*side,0,side,side)
+					cell.filter_clip=true
+					bank.add_frame(action,cell)
+			library[id]=bank
+		var bank:SpriteFrames=library[id]
+		frames.append(bank)
+		textures.append(bank.get_frame_texture(&"walk" if bank.has_animation(&"walk") else &"sheet",0))

@@ -7,7 +7,7 @@ func _draw()->void:
 	var pips:=int(s[forge+1])
 	var c:=cabinet_offset(s)
 	var pulse:=0.5+0.5*cos(s[0]*0.13)
-	stamp("hud_panel",Vector2(360,32),Vector2(720,64))
+	box(0,0,720,64,Color(INK,0.92))
 	label(16,25,"FLAG  %d / 5"%int(s[2]),15,GOLD)
 	label(16,49,"BASE  %03d"%int(s[3]),16)
 	box(109,38,72,4,STEEL)
@@ -23,15 +23,15 @@ func _draw()->void:
 	for i in 6:
 		var p:=Vector2(550+i*24,44)
 		draw_circle(p,6,PANEL)
-		if i<int(s[c+7]):stamp("ball_t%d"%(1+int(s[c+8+i])),p,Vector2(13,13))
+		if i<int(s[c+7]):stamp("prop_ball_chrome",p,Vector2(13,13),AMMO_COLORS[int(s[c+8+i])])
 	for i in 3:
 		var title:String=["SHIELD","SHOCKWAVE","DEEP STRIKE"][i]
 		box(78+i*240,670,85,17,INK)
 		label(80+i*240,683,title,12,GOLD)
-	stamp("hud_panel",Vector2(360,1020),Vector2(720,40))
+	box(0,1000,720,40,Color(INK,0.92))
 	for i in 4:
 		var m:=int(host.installed[i])
-		stamp("module_%02d"%m,Vector2(19+i*84,1020),Vector2(20,21))
+		stamp(["prop_bumper_idle","prop_drop_pod","prop_drop_target","prop_slingshot"][i],Vector2(19+i*84,1020),Vector2(20,21))
 		label(31+i*84,1025,SHORT_NAMES[m],11)
 	line(351,1024,466,1024,BRASS)
 	for i in 5:
@@ -45,12 +45,13 @@ func _draw()->void:
 		for i in host.offers.size():
 			var rect:=card_rect(i)
 			var m:=int(host.offers[i])
-			stamp("upgrade_card",rect.get_center(),rect.size)
+			draw_rect(rect,Color(INK,0.94))
+			draw_rect(rect,BRASS,false,2)
 			var image:Texture2D=host.play.registry.textures[8+int(host.table.classes[m])]
 			var dims:=image.get_size()*78/image.get_height()
 			draw_texture_rect(image,Rect2(rect.get_center()-dims/2-Vector2(0,9),dims),false)
 			label(rect.position.x+14,rect.end.y-20,"[%d]  %s · %s"%[i+1,SHORT_NAMES[m],CLASSES[int(host.table.classes[m])]],15,GOLD)
 	elif phase>1:
-		stamp("upgrade_card",Vector2(360,837),Vector2(330,110))
+		box(195,782,330,110,Color(INK,0.94))
 		label(260,838,"VICTORY" if phase==2 else "BASE LOST",32,GOLD)
 		label(260,872,"[ENTER]  重新开始",16,PAPER)

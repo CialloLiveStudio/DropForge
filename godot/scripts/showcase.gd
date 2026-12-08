@@ -1,12 +1,12 @@
 extends SceneTree
 
 const MAIN=preload("res://scenes/main.tscn")
-const OUTPUT:="res://../target/showcase_v20"
+const OUTPUT:="res://../target/showcase_v21"
 const FILES:=[
-	"01_vertical_unified_overview.png",
-	"02_drop_where_it_lands_deep_strike.png",
-	"03_articulated_combat_closeup.png",
-	"04_vertical_orbital_strike_and_ult.png",
+	"01_painted_cabinet_overview.png",
+	"02_animated_clash_closeup.png",
+	"03_deep_strike_and_shatter.png",
+	"04_flag5_boss_animated_ult.png",
 ]
 
 func _initialize()->void:
@@ -36,9 +36,34 @@ static func replay(game:Node)->void:
 	game.add_child(gallery)
 	gallery.z_index=12
 	for index in FILES.size():
-		game.bridge.showcase_scene(index+12)
+		gallery.reset()
+		game.play.death_frames.clear()
+		game.bridge.showcase_scene([12,14,13,15][index])
 		game.refresh(true)
-		gallery.present(index)
+		if index==3:
+			for tick in 5:game.bridge.step(1.0/60,false,false,false,false,-1.0)
+			game.refresh()
+		if index==2:
+			# Advance the real deep-strike fixture until a death is visible.
+			for tick in 360:
+				game.bridge.step(1.0/60,false,false,false,false,-1.0)
+				game.refresh()
+				var events:int=game.forge_offset(game.data)+5+6*int(game.data[12])
+				var shattered:=false
+				for i in int(game.data[events]):
+					var e:=events+1+5*i
+					if int(game.data[e])==3 and game.data[e+4]>=14:
+						await gallery.shatter_detail(game.data[e+3])
+						shattered=true
+						break
+				if shattered:break
+			if not gallery.enlargement.visible:
+				push_error("Deep strike replay did not reach a death")
+				tree.quit(1)
+				return
+			game.bridge.showcase_scene(13)
+			game.refresh(true)
+		await gallery.present(index)
 		if not await capture(tree,dir,index,int(game.data[0])):
 			tree.quit(1)
 			return

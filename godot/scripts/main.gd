@@ -73,7 +73,7 @@ func restart()->void:
 	shake_left=0.0
 	$CabinetMount.position=Vector2.ZERO
 	play.tails.clear()
-	play.life.fill(0)
+	play.death_frames.clear()
 	dragging=false
 	space_pressed=false
 	refresh(true)
