@@ -180,6 +180,10 @@ impl DropForgeBridge {
             data.extend([p.x, p.y]);
         }
         data.extend([RADIUS, POD_MOUTH, GATE_ARM[1], GATE_ARM[2]]);
+        for p in [SWIVEL, CRYSTALS[0], CRYSTALS[1]] {
+            data.extend([p.x, p.y]);
+        }
+        data.extend(Module::ALL.map(|m| m.class() as u8 as f32));
         PackedFloat32Array::from(data.as_slice())
     }
 }

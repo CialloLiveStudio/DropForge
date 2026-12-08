@@ -23,16 +23,6 @@ impl Ultimate {
             Self::Venom => HeroAlchemist,
         }
     }
-    pub fn primary(ball: &Ball) -> Self {
-        use Ultimate::*;
-        const MAP: [Ultimate; 10] = [
-            Jaunt, Dome, Venom, Slam, Beam, Frost, Dome, Jaunt, Slam, Jaunt,
-        ];
-        (0..10)
-            .filter(|i| ball.traits & (1 << i) != 0)
-            .max_by_key(|&i| (ball.absorbed[i], std::cmp::Reverse(i)))
-            .map_or(Slam, |i| MAP[i])
-    }
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Zone {

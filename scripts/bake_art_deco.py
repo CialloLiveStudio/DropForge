@@ -34,9 +34,9 @@ def scalar(source, name):
 def project(p):
     # Read the screen transform used by the packed snapshot.
     x0, x1, right, left = map(float, re.search(
-        r"([\d.]+) \+ \(x - ([\d.]+)\) \* if x > [\d.]+ \{ ([\d.]+) \} else \{ ([\d.]+) \}", GAME).groups())
+        r"([\d.]+) \+ \(x - ([\d.]+)\) \* if x > [\d.]+ \{ ([\d.]+) \} else \{ ([\d.]+) \}", GAME[GAME.index("pub fn screen_x"):]).groups())
     y0, y1, sy = map(float, re.search(r"([\d.]+) \+ \(y - ([\d.]+)\) \* ([\d.]+)", GAME).groups())
-    return x0 + (p[0] - x1) * (right if p[0] > x1 else left) - 248, y0 + (p[1] - y1) * sy
+    return x0 + (p[0] - x1) * (right if p[0] > x1 else left) - 12, y0 + (p[1] - y1) * sy - 12
 
 
 def chamfer(x, y, w, h, c):
@@ -109,7 +109,7 @@ def velvet(w,h):
 
 
 def playfield():
-    p=velvet(464,390)
+    p=velvet(496,696)
     cx,cy=project((193,295))
     # Engraved sunburst, stepped fan and concentric guilloche.
     for n in range(49):
@@ -139,7 +139,7 @@ def playfield():
             p.line(route,"#5B5742",0.8)
             p.oval(x+d*18,y-10,1.4,1.4,BRASS)
     walls=vertices("WALLS")+vertices("INLANE_GUIDES")+vertices("SPLITTER")
-    shadow=Plate(464,390)
+    shadow=Plate(496,696)
     for a,b in zip(walls[::2],walls[1::2]):
         shadow.line([(x+2,y+3) for x,y in (project(a),project(b))],(0,9,11,170),6)
     p.im.alpha_composite(shadow.im.filter(ImageFilter.GaussianBlur(2*S)))
@@ -170,6 +170,14 @@ def playfield():
     # Fixed lamp sockets are mirrored by the surge marquee on the moving layer.
     for x in range(96,369,16):
         p.oval(x,10,1.6,1.6,BRASS,INK,0.6)
+    for name, radius in [("POPS",22),("SWIVEL",21),("DROPS",13)]:
+        for v in vertices(name):
+            x,y=project(v)
+            p.poly(ring(x,y,radius,radius,8),INK,BRASS)
+            p.arc(x,y,radius+3,radius+3,25,155,GOLD)
+    for v,n in [((190,248),8),((83,211),4),((286,292),6),((188,363),4)]:
+        x,y=project(v)
+        p.gem(ring(x,y,18,14,n),"#506457","#223A37",BRASS)
     p.finish("playfield_base")
 
 
@@ -189,45 +197,41 @@ def frame(name,w,h,glass=False):
 
 
 def bridge():
-    top=390
-    w,h=624,150
-    p=velvet(w,h)
-    ground=scalar(BATTLE,"GROUND")-top
-    for i in range(24):
-        x=i*29-15
-        roof=15+(i*37)%36
-        p.poly([(x,ground),(x,roof+4),(x+6,roof+4),(x+9,roof-7),(x+12,roof),(x+18,roof),(x+18,ground)],"#193437")
-        for j in range(3):p.line([(x+5+j*4,roof+10),(x+5+j*4,roof+22)],"#334543",0.6)
-    for i in range(9):
-        x=i*78-5
-        p.arc(x,ground-6,40,56,180,360,"#334745",4)
-        p.arc(x,ground-6,36,52,180,360,"#223A3B",2)
-        for side in [-1,1]:
-            foot=x+side*37
-            p.poly([(foot-3,ground),(foot-3,ground-26),(foot,ground-40),
-                    (foot+3,ground-26),(foot+3,ground)],"#22393B","#34433E",0.6)
-        for a in range(205,339,18):
-            t=a*pi/180
-            p.line([(x+37*cos(t),ground-6+53*sin(t)),(x+41*cos(t),ground-6+58*sin(t))],"#435048",1)
-    p.poly([(0,ground-11),(w,ground-11),(w,h),(0,h)],"#263436")
-    rng=random.Random(220)
-    for _ in range(130):
-        x=rng.randrange(w);y=ground-9+rng.randrange(24)
-        p.line([(x,y),(x+6,y-1),(x+14,y+1)],"#3D4743",0.5)
-    for y,col,n in [(ground-12,BRASS,1),(ground+9,INK,4),(ground+12,GOLD,1),(ground+17,INK,6)]:
-        p.line([(0,y),(w,y)],col,n)
-    for i in range(12):
-        x=i*58
-        p.arc(x,ground+55,24,34,180,360,BRASS,2)
-    gx=scalar(BATTLE,"CAMP")-168
-    p.poly(chamfer(gx-23,ground-28,46,28,3),INK,BRASS)
-    for dx in [-17,0,17]:
-        x=gx+dx; y=ground-(52 if dx==0 else 39)
-        p.poly([(x-7,ground),(x-7,y+8),(x-4,y+6),(x,y-6),(x+4,y+6),(x+7,y+8),(x+7,ground)],INK,BRASS)
-        p.poly([(x-7,ground),(x-4,y+12),(x,y+7),(x,ground)],"#3D453B")
-        p.line([(x-4,ground-3),(x-4,y+12),(x,y+7)],GOLD)
-        p.poly(ring(x,y+16,2,6,4),MINT)
-    p.arc(gx,ground,8,17,180,360,GOLD,2)
+    w,h=732,512
+    p=Plate(w,h)
+    ground=scalar(BATTLE,"GROUND")-104
+    for y in range(h):
+        p.line([(0,y),(w,y)],tint("#112D39","#77978B",min(1,y/410)),1.2)
+    for r in range(117,0,-2):
+        p.oval(535,130,r,r,tint("#385758","#F2CF88",(1-r/117)**1.8))
+    for r in [95,101,122]:
+        p.arc(535,130,r,r,0,360,"#8B977B",0.7)
+    rng=random.Random(138)
+    for layer in range(3):
+        x=-30
+        while x < w:
+            width=rng.randint(25,58)
+            roof=rng.randint(66,190)+layer*49
+            color=["#446566","#345557","#23444A"][layer]
+            p.poly([(x,ground),(x,roof+20),(x+width*.18,roof+20),(x+width*.18,roof+8),
+                    (x+width*.36,roof+8),(x+width*.5,roof-15),(x+width*.65,roof+8),
+                    (x+width*.84,roof+8),(x+width*.84,roof+22),(x+width,roof+22),(x+width,ground)],color)
+            for col in range(2,8,2):
+                for row in range(3):
+                    wx=x+width*col/10; wy=roof+30+row*14
+                    p.line([(wx,wy),(wx,wy+7)],"#81917A",1)
+            x+=width+4
+    for x in range(-85,w+100,126):
+        p.arc(x,ground-34,65,100,180,360,"#1A353C",10)
+        p.arc(x,ground-34,65,100,180,360,BRASS,1)
+        p.poly(chamfer(x+56,ground-66,15,66,4),INK,BRASS)
+    p.poly([(0,ground-22),(w,ground-22),(w,h),(0,h)],"#243639")
+    for y in [ground-21,ground-10,ground+1,ground+21,ground+44,h-1]:
+        p.line([(0,y),(w,y)],BRASS,1)
+    for x in range(-110,w+180,48):
+        p.line([(x,ground-21),(x+(x-w/2)*.3,h)],"#61716A",1.2)
+    for x in range(0,w,84):
+        p.gem(ring(x,ground+66,35,10,4),"#56615A","#162C31",BRASS)
     p.finish("trench_bridge_bg")
 
 
@@ -535,14 +539,38 @@ def vfx_textures():
     save("vfx_slash_arc",np.exp(-((y-.18-.62*(1-x)**2)/(.014+.05*np.sin(pi*x)))**2)*np.sin(pi*x)**.6)
 
 
+def fortress():
+    p=Plate(28,696,INK)
+    for x in (1,4,21,25): p.line([(x,0),(x,696)],BRASS,2)
+    for y in range(0,696,48):
+        p.poly(chamfer(5,y+2,17,44,4),"#37403A",BRASS)
+        p.gem(ring(14,y+24,5,10,4),GOLD,INK)
+    p.finish("fortress_wall")
+    for i,name in enumerate(["mortar_barrel","pulse_barrel","shock_barrel","swivel_barrel"]):
+        p=Plate(70,36)
+        p.gem(chamfer(8,7,54,20,5),GOLD,VELVET)
+        p.poly(chamfer(33,11,34,13,3),INK,GOLD)
+        for j in range(3+i): p.line([(22+j*6,8),(19+j*6,25)],BRASS,2)
+        p.oval(12,18,10,10,VELVET,GOLD,2)
+        p.oval(12,18,4,4,MINT)
+        p.line([(39,17),(65,17)],MINT,2)
+        p.finish(name,True)
+    for name,color,pts in [("siege_crystal",RED,ring(18,22,14,21,6)),("drop_target",GILT,[(2,6),(7,2),(34,26),(29,32)]),
+                           ("mortar_shell",MINT,ring(18,22,9,10,8)),("shard",RED,[(6,4),(28,18),(13,34)])]:
+        p=Plate(36,44)
+        p.gem(pts,color,INK)
+        p.finish(name,True)
+
+
 def main():
     DEST.mkdir(parents=True,exist_ok=True)
     playfield()
-    frame("cabinet_frame_glass",464,390,True)
-    frame("hud_panel",159,538)
+    frame("cabinet_frame_glass",496,696,True)
+    frame("hud_panel",732,92)
     frame("upgrade_card",162,130)
     frame("upgrade_panel",534,205)
     bridge()
+    fortress()
     hardware()
     orbs()
     characters()

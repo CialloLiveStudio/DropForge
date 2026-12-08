@@ -16,6 +16,9 @@ var installed:=PackedInt32Array()
 var offers:=PackedInt32Array()
 var lane_points:=PackedVector2Array()
 var target_points:=PackedVector2Array()
+var last_pop:=-99
+var nest_note:=0
+var last_big_ult:=-1
 var stop_left:=0.0
 var shake_left:=0.0
 var manual:=false
@@ -26,6 +29,7 @@ var drag_start:=0.0
 var drag_power:=0.0
 
 func _ready()->void:
+	host=self
 	var geometry:=bridge.table_geometry()
 	var cursor:=0
 	for key in ["pod","saucer","lock","spinner","hinge","post","ramp"]:
@@ -41,6 +45,11 @@ func _ready()->void:
 	table.ball_radius=geometry[cursor]
 	table.pod_mouth=geometry[cursor+1]
 	table.arm=Vector2(geometry[cursor+2],geometry[cursor+3])
+	cursor+=4
+	for key in ["swivel","crystal_left","crystal_right"]:
+		table[key]=Vector2(geometry[cursor],geometry[cursor+1])
+		cursor+=2
+	table.classes=geometry.slice(cursor)
 	for lane in table.lanes: lane_points.append(point(lane))
 	for d in table.drops: target_points.append(point(d))
 	cabinet.name="StaticCabinetLayer"
@@ -59,6 +68,7 @@ func _ready()->void:
 func restart()->void:
 	if not manual: seed_value=randi()
 	bridge.new_game(seed_value)
+	last_big_ult=-1
 	stop_left=0.0
 	shake_left=0.0
 	$CabinetMount.position=Vector2.ZERO
@@ -86,7 +96,9 @@ func _process(delta:float)->void:
 	shake_left=maxf(0,shake_left-delta)
 	var t:=0.15-shake_left
 	$CabinetMount.position=Vector2(cos(t*154),sin(t*122)) * 3.4 * pow(shake_left/0.15,2)
-	stop_left=maxf(0,stop_left-delta)
+	if stop_left>0:
+		stop_left=maxf(0,stop_left-delta)
+		return
 	if int(data[1])!=0:return
 	var left:=Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
 	var right:=Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
@@ -95,12 +107,27 @@ func _process(delta:float)->void:
 	if cues==0:return
 	space_pressed=false
 	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge","BallReady"]
-	if cues&((2<<13)|(2<<17)|(2<<18)|(2<<20)):
-		stop_left=0.032
+	if cues&((2<<5)|(2<<13)|(2<<17)|(2<<18)|(2<<20)):
+		stop_left=0.035
 		shake_left=0.15
 	for i in SOUNDS.size():
-		if cues&(2<<i):audio.play_cue(SOUNDS[i],audio.combo_pitch(int(data[15])) if i in [2,3,4,10,11,12,19] else 1.0)
-	if stop_left<=0:refresh()
+		if cues&(2<<i):
+			var pitch:=1.0
+			if i==2:
+				nest_note=mini(9,nest_note+1) if int(data[0])-last_pop<=24 else 0
+				last_pop=int(data[0])
+				pitch=audio.combo_pitch(nest_note)
+			elif i in [3,4,10,11,12,19]:pitch=audio.combo_pitch(int(data[15]))
+			audio.play_cue(SOUNDS[i],pitch)
+	refresh()
+	var fx:=forge_offset(data)+5+2*int(data[12])
+	for i in int(data[fx]):
+		var cast_frame:=int(data[0]-data[fx+5+i*5])
+		if int(data[fx+1+i*5])==4 and cast_frame>last_big_ult:
+			last_big_ult=cast_frame
+			stop_left=0.030
+			shake_left=0.15
+			audio.play_cue("Barrage")
 
 func has_waiting_ball()->bool:
 	for i in int(data[11]):
@@ -130,7 +157,7 @@ func _input(event:InputEvent)->void:
 			for i in 3:
 				if card_rect(i).has_point(pos):choose(i)
 		elif int(data[1])>=2:restart()
-		elif Rect2(678,160,26,216).has_point(pos) and has_waiting_ball():
+		elif Rect2(460,140,43,559).has_point(pos) and has_waiting_ball():
 			dragging=true
 			drag_start=pos.y
 			drag_power=0

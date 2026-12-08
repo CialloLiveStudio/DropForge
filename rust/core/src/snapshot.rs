@@ -32,7 +32,7 @@ impl Game {
                 b.traits as f32,
                 b.points as f32,
                 b.mode as usize as f32,
-                b.hit_delay as f32,
+                b.class as u8 as f32,
             ]);
         }
         for (i, p) in PIVOTS.iter().enumerate() {
@@ -72,9 +72,9 @@ impl Game {
             let y = u.origin_y + (GROUND + lane - u.origin_y) * progress * progress;
             out.extend([
                 if u.drop == DropKind::Super {
-                    screen_x(POD.x) + (u.x - screen_x(POD.x)) * progress
+                    screen_x(POD.x) + (field_x(u.x) - screen_x(POD.x)) * progress
                 } else {
-                    u.x
+                    field_x(u.x)
                 },
                 y,
                 u.archetype() as u8 as f32,
@@ -87,10 +87,15 @@ impl Game {
             ]);
         }
         for s in &self.battle.shots {
-            out.extend([s.from, s.to, s.ticks as f32, s.style as f32]);
+            out.extend([
+                field_x(s.from),
+                field_x(s.to),
+                s.ticks as f32,
+                s.style as f32,
+            ]);
         }
         for b in &self.battle.bursts {
-            out.extend([b.x, b.radius, b.ticks as f32]);
+            out.extend([field_x(b.x), b.radius * 1.24, b.ticks as f32]);
         }
         // Cabinet section: fixed scalars, six queue slots, per-ball details, reward flights.
         out.extend([
@@ -119,7 +124,7 @@ impl Game {
         }
         out.push(self.feedback.len() as f32);
         for &(x, age, ammo) in &self.feedback {
-            out.extend([x, age as f32, ammo as u8 as f32]);
+            out.extend([field_x(x), age as f32, ammo as u8 as f32]);
         }
         out.push(self.embers.len() as f32);
         for &(p, age) in &self.embers {
@@ -140,7 +145,7 @@ impl Game {
                 u.ultimate as u8 as f32,
                 u.energy,
                 u.charge as f32,
-                u.aim,
+                field_x(u.aim),
                 if u.overcharged {
                     -(u.ascension as f32)
                 } else {
@@ -159,9 +164,9 @@ impl Game {
             out.extend([
                 z.kind as u8 as f32,
                 z.star as f32,
-                z.origin,
-                z.x,
-                z.radius,
+                field_x(z.origin),
+                field_x(z.x),
+                z.radius * 1.24,
                 z.left as f32,
                 z.duration as f32,
                 self.battle
@@ -173,6 +178,29 @@ impl Game {
         }
         out.push(self.metrics.multiballs as f32);
         out.push(self.kicker_flash as f32);
+        // Open card, per-unit attack phase / crystal socket, followed by five-float effect records.
+        let card = self.card_ball().map(|i| &self.balls[i]);
+        let pivot = self.balls.iter().find(|b| b.mode == Mode::Swivel);
+        out.extend([
+            card.map_or(self.modules.0[0].class(), |b| b.class) as u8 as f32,
+            card.map_or(0, |b| b.pips) as f32,
+            self.battle.crystal_mask() as f32,
+            swivel_angle(pivot.map_or((self.frame.wrapping_mul(4)) as u16, |b| b.swivel_clock)),
+            pivot.is_some() as u8 as f32,
+        ]);
+        for u in &self.battle.units {
+            out.extend([u.cooldown as f32, u.crystal.map_or(-1., |slot| slot as f32)]);
+        }
+        out.push(self.effects.len() as f32);
+        for fx in &self.effects {
+            out.extend([
+                fx.kind as u8 as f32,
+                screen_x(fx.from.x),
+                screen_y(fx.from.y),
+                field_x(fx.x),
+                fx.age as f32,
+            ]);
+        }
         out.extend([
             self.spotlight as f32,
             self.metrics.chevrons as f32,
@@ -188,7 +216,7 @@ impl Game {
             self.battle.fuses as f32,
             self.battle.shock as f32,
             self.battle.danger as u8 as f32,
-            self.battle.clash(),
+            field_x(self.battle.clash()),
             self.lanes
                 .iter()
                 .enumerate()

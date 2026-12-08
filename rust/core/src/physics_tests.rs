@@ -254,3 +254,23 @@ fn test_flipper_cradle_trap() {
         assert!(held >= 84, "side {i} {:?}", b.p);
     }
 }
+
+#[test]
+fn inner_nest_kicks_chain_then_release() {
+    for id in 0..5 {
+        let mut ball = Ball::new(id);
+        ball.nest_armed = true;
+        let center = (POPS[0] + POPS[1] + POPS[2]) * (1. / 3.);
+        let normal = (center - POPS[0]).unit();
+        ball.free(POPS[0] + normal * 22., normal * (-540.));
+        let mut hits = Vec::new();
+        for _ in 0..180 {
+            ball.step([0.; 3], [0.; 3], false, [false; 3], 0, &mut hits);
+            if (ball.p - center).len() > 72. {
+                break;
+            }
+        }
+        let pops = hits.iter().filter(|h| matches!(h, Hit::Pop(_))).count();
+        assert!((4..=8).contains(&pops), "id {id}: {pops} {:?}", ball.p);
+    }
+}

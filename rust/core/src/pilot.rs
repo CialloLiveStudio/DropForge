@@ -82,12 +82,7 @@ impl Pilot {
             }
             Strategy::Skilled => {
                 let previous = self.input;
-                self.input.manual_drop = !previous.manual_drop
-                    && g.manual_candidate().is_some_and(|i| {
-                        let b = &g.balls[i];
-                        (g.battle.danger && (screen_x(b.p.x) - g.battle.frontline()).abs() < 75.)
-                            || (b.tier() >= 3 && b.p.y > 440. && b.vel.y > 0.)
-                    });
+                self.input.manual_drop = !previous.manual_drop && g.manual_candidate().is_some();
                 self.input.nudge = false;
                 for b in g.balls.iter().filter(|b| b.mode == Mode::Free) {
                     for (i, p) in PIVOTS.iter().enumerate() {
@@ -152,7 +147,7 @@ impl Pilot {
                 });
             let drop = g.manual_candidate().is_some_and(|i| {
                 let b = &g.balls[i];
-                let x = screen_x(b.p.x);
+                let x = deployment_x(b.p.x);
                 let danger = g.battle.danger && (x - g.battle.frontline()).abs() < 100.;
                 danger
                     || b.field_ticks > 240 * 12

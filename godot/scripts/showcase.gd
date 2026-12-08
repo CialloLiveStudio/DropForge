@@ -1,12 +1,12 @@
 extends SceneTree
 
 const MAIN=preload("res://scenes/main.tscn")
-const OUTPUT:="res://../target/showcase_v09"
+const OUTPUT:="res://../target/showcase_v10"
 const FILES:=[
-	"01_cradle_and_anti_sdtm.png",
-	"02_six_heroes_and_eight_units.png",
-	"03_shader_vfx_ultimates.png",
-	"04_boss_frontline_lock.png",
+	"01_side_by_side_overview.png",
+	"02_wall_strike_and_crystal_shatter.png",
+	"03_open_card_forge_and_big_ult.png",
+	"04_flag5_boss_duel_and_upgrade.png",
 ]
 
 func _initialize()->void:
@@ -36,7 +36,7 @@ static func replay(game:Node)->void:
 	game.add_child(gallery)
 	gallery.z_index=12
 	for index in FILES.size():
-		game.bridge.showcase_scene(index+4)
+		game.bridge.showcase_scene(index+8)
 		game.refresh(true)
 		gallery.present(index)
 		if not await capture(tree,dir,index,int(game.data[0])):
@@ -48,8 +48,8 @@ static func capture(tree:SceneTree,dir:String,index:int,frame:int)->bool:
 	await tree.process_frame
 	await RenderingServer.frame_post_draw
 	var img:=tree.root.get_texture().get_image()
-	if not img or img.get_size()!=Vector2i(960,540):
-		push_error("Expected 960x540 framebuffer")
+	if not img or img.get_size()!=Vector2i(1280,720):
+		push_error("Expected 1280x720 framebuffer")
 		return false
 	if OS.has_feature("web"):
 		JavaScriptBridge.download_buffer(img.save_png_to_buffer(),FILES[index],"image/png")

@@ -13,13 +13,6 @@ const STEEL := Color("#829187")
 const ORANGE := Color("#FF8A3D")
 const GOLD := Color("#FFD875")
 const TIERS := [PAPER,Color("#62bcff"),Color("#d99aff"),GOLD]
-const NAMES := ["三连弹跳蘑菇","剧毒孢子菇","磁力蓄能熔炉","重甲斜坡道","爆破迫击炮","寒冰回旋环","三连炮火立靶","圣盾充能靶","裂变棱镜靶","经典三角弹板","工兵地雷弹板","电磁稳球翼"]
-const MINIONS := ["突击步兵","突击步兵","重盾卫","重盾卫","迫击炮兵","冰霜法师","光棱弓手","圣光修复体","链电术士","长枪兵","突击步兵","重盾卫"]
-const TRAITS := ["狂战","铁壁","剧毒","爆破","神射","冰霜","圣光","连击","巨化","疾风"]
-const AFFIX := [0,2,8,1,3,5,4,6,7,9,3,1]
-const BAYS := ["CORE BAY","LEFT WING","TARGET BAY","SLINGSHOT BAY"]
-const COLORS := [Color("#f68d63"),Color("#96d86a"),Color("#dfad71"),Color("#87c8dc"),Color("#fa9c61"),Color("#94d7ff"),Color("#f1c462"),Color("#ffe2a0"),Color("#d6a1fa"),Color("#76e4ba"),Color("#fc9d74"),Color("#88c4db")]
-const GRADES := ["白铁","精钢","秘银","传奇"]
 var host
 const ART := "res://assets/art_deco/"
 const RED := Color("#FF3B5C")
@@ -55,17 +48,26 @@ func line(x:float,y:float,xx:float,yy:float,c:Color,w:float=1)->void:
 func point(v:Vector2)->Vector2:
 	return project_point(v)
 func project_point(v:Vector2)->Vector2:
-	return Vector2(678+(v.x-370)*(0.65 if v.x>370 else 1.18),4+(v.y-48)*0.805)
+	return Vector2(460+(v.x-370)*(1.08 if v.x>370 else 1.25),24+(v.y-48)*1.45)
 const AMMO_COLORS := [PAPER,GOLD,ORANGE]
 const AMMO_NAMES := ["铁","金","焰"]
 func cabinet_offset(s:PackedFloat32Array)->int:
 	return 53+9*int(s[11])+9*int(s[12])+4*int(s[13])+3*int(s[14])
 func card_rect(i:int)->Rect2:
-	return Rect2(227+i*172,207,162,130)
+	return Rect2(580+i*213,240,198,132)
 
 func jaunt_path(star:int,origin:float,x:float,radius:float)->PackedVector2Array:
-	var path:=PackedVector2Array([Vector2(origin,487)])
+	var path:=PackedVector2Array([Vector2(origin,524)])
 	for cut in 2+star:
-		path.append(Vector2(minf(790,x+radius) if cut%2==0 else maxf(170,x-radius),463+cut*4))
+		path.append(Vector2(minf(1240,x+radius) if cut%2==0 else maxf(550,x-radius),503+cut*4))
 	path.append(path[0])
 	return path
+
+
+const CLASSES := ["神射","狂战","重锤","冰霜","圣骑","炼金"]
+const CLASS_COLORS := [Color("#81ded6"),Color("#ff9473"),GOLD,Color("#8dcfff"),Color("#f8e3a9"),Color("#bbb3ef")]
+const SHORT_NAMES := ["弹跳核心","孢子核心","熔炉","斜坡道","迫击炮","冰霜环","三连立靶","圣盾靶","棱镜靶","三角弹板","地雷弹板","电磁翼"]
+
+func forge_offset(s:PackedFloat32Array)->int:
+	var status:int=host.play.unit_details(s)+12*int(s[12])
+	return status+6+8*int(s[status+3])

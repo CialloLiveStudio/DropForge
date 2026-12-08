@@ -29,7 +29,7 @@ func play_cue(cue:String,pitch:=1.0)->void:
 	player.play()
 
 func synthesize(cue:String)->AudioStreamWAV:
-	var chord:=cue in ["Meteor","MeteorImpact","Shock","Chevron","Surge","Multi","Skill"]
+	var chord:=cue in ["Barrage","Meteor","MeteorImpact","Shock","Chevron","Surge","Multi","Skill"]
 	var duration:=0.72 if chord or cue=="BallReady" else (0.10 if cue in ["Clack","Spinner"] else 0.32)
 	var hz:=220*pow(2,float(NOTES[cue])/12)
 	var data:=PackedByteArray()
@@ -43,6 +43,8 @@ func synthesize(cue:String)->AudioStreamWAV:
 		if chord:
 			note+=0.19*sin(1.4983*a)+0.13*sin(1.2599*a)+0.11*sin(2.006*a)*exp(-8*t)
 			note+=0.26*sin(TAU*(52*t+0.9*(1-exp(-20*t))))*exp(-11*t)
+		if cue=="Drop":
+			note=sin(TAU*1480*t)*exp(-110*t)+0.5*sin(TAU*185*t)*exp(-34*t)
 		if cue=="BallReady":
 			note=0.8*sin(TAU*(1750*t+sin(t*480)))*exp(-160*t)
 			for k in 2:

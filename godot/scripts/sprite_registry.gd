@@ -19,7 +19,8 @@ func _init()->void:
         if texture==null:
             texture=load("res://assets/art_deco/"+spec.id+".png")
         textures.append(texture)
-        heights.append(spec.logical_height)
+        var id:=heights.size()
+        heights.append(198 if id==18 else clampf(spec.logical_height*3,115,128) if id>=8 and id<14 else clampf(spec.logical_height*2.5,58,72))
 
 func apply(body:Sprite2D,id:int,rank:float)->void:
     body.texture=textures[id]

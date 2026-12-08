@@ -74,12 +74,17 @@ pub const SPLITTER: &[(Vec2, Vec2)] = &[
     (vec2(179., 412.), vec2(189., 400.)),
 ];
 pub const SLINGS: [[Vec2; 3]; 2] = [
-    [vec2(50., 346.), vec2(62., 390.), vec2(92., 405.)],
+    [vec2(46., 346.), vec2(62., 390.), vec2(92., 405.)],
     [vec2(338., 346.), vec2(325., 390.), vec2(293., 405.)],
 ];
-pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(190., 219.)];
+pub const POPS: [Vec2; 3] = [vec2(161., 168.), vec2(219., 168.), vec2(190., 218.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
-pub const DROPS: [Vec2; 3] = [vec2(174., 270.), vec2(193., 275.), vec2(212., 270.)];
+pub const DROPS: [Vec2; 3] = [vec2(239., 270.), vec2(261., 257.), vec2(283., 244.)];
+pub const SWIVEL: Vec2 = vec2(94., 188.);
+pub const CRYSTALS: [Vec2; 2] = [vec2(136., 132.), vec2(236., 207.)];
+pub fn swivel_angle(ticks: u16) -> f32 {
+    -0.20 + 0.86 * (ticks as f32 * std::f32::consts::TAU / 512.).sin()
+}
 pub const SPINNER: Vec2 = vec2(44., 254.);
 pub const SAUCER: Vec2 = vec2(276., 213.);
 pub const POST: Vec2 = vec2(190., 490.);
@@ -164,6 +169,7 @@ pub enum Mode {
     Divert,
     Deployed,
     Magnetic,
+    Swivel,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Ammo {
@@ -189,6 +195,8 @@ pub enum Hit {
     Kickback,
     Meteor,
     Eject,
+    SwivelFire,
+    Crystal(usize),
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
 pub struct Input {
@@ -202,11 +210,17 @@ pub struct Input {
 #[derive(Clone, Debug, Serialize)]
 pub struct Ball {
     pub return_contact: bool,
-    struck_by_flipper: bool,
     pub id: u32,
     pub points: u16,
     pub traits: u16,
-    pub absorbed: [u16; 10],
+    pub class: crate::Ultimate,
+    pub binding: crate::Module,
+    pub pips: u8,
+    pub swivel_clock: u16,
+    nest_left: u8,
+    nest_armed: bool,
+    pub pop_chain: u8,
+    pub crystals: u8,
     pub hardware: [u8; 4],
     pub hit_delay: u8,
     pub shadow: u16,
@@ -232,11 +246,17 @@ impl Ball {
         Self {
             id,
             return_contact: false,
-            struck_by_flipper: false,
             hardware: [0; 4],
             points: 0,
             traits: 0,
-            absorbed: [0; 10],
+            class: crate::Ultimate::Jaunt,
+            binding: crate::Module::Bumper,
+            pips: 0,
+            swivel_clock: 0,
+            nest_left: 0,
+            nest_armed: false,
+            pop_chain: 0,
+            crystals: 0,
             hit_delay: 0,
             shadow: 0,
             p: FEED,
@@ -269,14 +289,6 @@ impl Ball {
         let [left, right] = GATE;
         let across = (self.p.x - left.x) / (right.x - left.x);
         across >= 0. && self.p.y >= left.y + across * (right.y - left.y)
-    }
-    pub fn manual_ready(&self) -> bool {
-        self.field_ticks > 96
-            && !self.in_plunger_lane()
-            && matches!(
-                self.mode,
-                Mode::Free | Mode::Ramp | Mode::LeftOrbit | Mode::Orbit | Mode::Divert
-            )
     }
     pub fn gravity(&self) -> f32 {
         [1., 1.08, 1.16, 1.26][self.tier() - 1]
@@ -313,11 +325,23 @@ impl Ball {
         self.vel = vel;
         self.track(Mode::Free);
     }
+    pub fn fire_swivel(&mut self) {
+        let a = swivel_angle(self.swivel_clock);
+        let direction = vec2(a.cos(), a.sin());
+        self.free(SWIVEL + direction * 24., direction * 1160.);
+    }
     fn guided(&mut self, hits: &mut Vec<Hit>) {
         if matches!(self.mode, Mode::Ready | Mode::Deployed) {
             return;
         }
         self.timer += 1;
+        if self.mode == Mode::Swivel {
+            if self.timer >= 624 {
+                self.fire_swivel();
+                hits.push(Hit::SwivelFire);
+            }
+            return;
+        }
         if self.mode == Mode::Magnetic {
             // Spiral from the contacted rim toward the chute over a fifth of a second.
             let t = (self.timer as f32 / 48.).min(1.);
@@ -335,13 +359,13 @@ impl Ball {
         }
         if self.mode == Mode::Furnace {
             if self.timer >= 132 {
-                self.free(self.p + vec2(13., -21.), vec2(405., -660.));
+                self.free(self.p + vec2(0., 29.), vec2(124., 384.));
             }
             return;
         }
         if self.mode == Mode::Saucer {
             if self.timer >= 192 {
-                self.free(SAUCER + vec2(-20., -6.), vec2(-220., -300.));
+                self.free(SAUCER + vec2(-19., -9.), vec2(-315., -180.));
                 hits.push(Hit::SaucerReward);
             }
             return;
@@ -429,6 +453,7 @@ impl Ball {
         heavy: u8,
         hits: &mut Vec<Hit>,
     ) {
+        self.swivel_clock = self.swivel_clock.wrapping_add(1);
         if self.mode != Mode::Ready && !self.in_plunger_lane() {
             self.field_ticks = self.field_ticks.saturating_add(1);
         }
@@ -528,12 +553,25 @@ impl Ball {
                     hits.push(Hit::Lane(i, false));
                 }
             }
+            if distance_to_segment(SWIVEL, prev, self.p).len() <= 13. {
+                self.p = SWIVEL;
+                self.vel = Vec2::default();
+                self.track(Mode::Swivel);
+                break;
+            }
+            for (i, at) in CRYSTALS.iter().enumerate() {
+                if self.crystals & (1 << i) != 0
+                    && distance_to_segment(*at, prev, self.p).len() <= 14.
+                {
+                    hits.push(Hit::Crystal(i));
+                }
+            }
             let offset = distance_to_segment(POD, prev, self.p);
-            if offset.len() <= POD_MOUTH && (self.tier() >= 2 || self.struck_by_flipper) {
+            if offset.len() <= POD_MOUTH && self.pips == 3 {
                 hits.push(Hit::Meteor);
                 break;
             }
-            if self.tier() >= 2 && offset.len() <= POD_MOUTH + POD_FIELD {
+            if self.pips == 3 && offset.len() <= POD_MOUTH + POD_FIELD {
                 self.p = POD - offset;
                 self.track(Mode::Magnetic);
                 // A captured prism ball completes its trip even if its shadow expires.
@@ -617,7 +655,7 @@ impl Ball {
                         restitution = if omega.abs() < 0.1 { 0.14 } else { 0.83 };
                     }
                     if new[i] > old[i] && surface_v.len() > 85. {
-                        self.struck_by_flipper = true;
+                        self.nest_armed = true;
                         hits.push(Hit::Flip(i));
                         if best.normal.y < -0.4 {
                             let radius =
@@ -629,14 +667,27 @@ impl Ball {
                             } else {
                                 0.
                             };
-                            let angle = ((ratio - 0.22) * 106. - 12. - clearance + new[i] * 4.)
-                                .to_radians()
+                            let angle = ((ratio - 0.22) * 106. - 12. - clearance
+                                + new[i] * 4.
+                                + if i == 1 {
+                                    (ratio - 0.70).max(0.) * 26.
+                                } else {
+                                    (ratio - 0.70).max(0.) * 30.
+                                })
+                            .to_radians()
                                 * side;
                             // The short lever near the pivot transfers less rubber velocity.
                             // The right return bat has a shorter dead zone for its cross-table shot.
                             let inner = if i == 1 { 0.22 } else { 0.27 };
                             let leverage = (ratio / inner).min(1.);
-                            let speed = (160. + 1740. * ratio).min(1500.) * leverage * leverage;
+                            let speed = (160. + 1740. * ratio).min(1500.)
+                                * leverage
+                                * leverage
+                                * if i == 1 {
+                                    1. + (ratio - 0.72).max(0.) * 1.65
+                                } else {
+                                    1.
+                                };
                             self.vel = vec2(angle.sin(), -angle.cos()) * speed;
                             continue;
                         }
@@ -654,6 +705,31 @@ impl Ball {
                         surface_v = best.normal * (119. + 30. * heavy as f32);
                         self.debounce = 29;
                         hits.push(Hit::Pop(i));
+                        // Inner bumpers pass the ball around the triangle with real
+                        // free flight between rubber contacts. The final kick exits downfield.
+                        let center = (POPS[0] + POPS[1] + POPS[2]) * (1. / 3.);
+                        if self.nest_left > 0
+                            || self.nest_armed && best.normal.dot((center - POPS[i]).unit()) > 0.72
+                        {
+                            self.nest_armed = false;
+                            self.debounce = 4;
+                            if self.nest_left == 0 {
+                                self.nest_left =
+                                    4 + (self.id.wrapping_add(self.field_ticks as u32) % 5) as u8;
+                            }
+                            self.nest_left -= 1;
+                            if self.nest_left > 0 {
+                                let next = if (POPS[(i + 1) % 3] - self.p).dot(best.normal) > 0. {
+                                    (i + 1) % 3
+                                } else {
+                                    (i + 2) % 3
+                                };
+                                self.vel = (POPS[next] - self.p).unit() * 560.;
+                            } else {
+                                self.vel = (center - self.p).unit() * 650.;
+                            }
+                            continue;
+                        }
                     }
                     restitution = 0.92;
                 }

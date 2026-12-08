@@ -9,10 +9,19 @@ const CELLS=preload("res://assets/vfx/noise_voronoi.png")
 const ARC=preload("res://assets/vfx/vfx_slash_arc.png")
 const RING=preload("res://assets/vfx/vfx_ring_mask.png")
 const PER_CLASS:=6
+var vignette:=ColorRect.new()
 var pool:Array[ColorRect]=[]
 var used:=PackedInt32Array([0,0,0,0,0,0])
 
 func _ready()->void:
+    vignette.position=Vector2(536,104)
+    vignette.size=Vector2(732,512)
+    vignette.mouse_filter=Control.MOUSE_FILTER_IGNORE
+    var shade:=ShaderMaterial.new()
+    shade.shader=preload("res://shaders/ultimate_vignette.gdshader")
+    vignette.material=shade
+    vignette.hide()
+    add_child(vignette)
     for kind in 6:
         for slot in PER_CLASS:
             var node:=ColorRect.new()
@@ -34,11 +43,11 @@ func effect(kind:int,origin:float,target:float,r:float,t:float,warning:bool,impa
     if used[kind]>=PER_CLASS:return
     var node:=pool[kind*PER_CLASS+used[kind]]
     used[kind]+=1
-    var center:=Vector2(target,488)
-    var dimensions:=Vector2(r*2,52)
+    var center:=Vector2(target,512)
+    var dimensions:=Vector2(r*2,108)
     if kind==0:
-        dimensions=Vector2(maxf(35,787-origin),8 if warning else 25)
-        center=Vector2(origin+dimensions.x/2,469)
+        dimensions=Vector2(maxf(35,1240-origin),8 if warning else 25)
+        center=Vector2(origin+dimensions.x/2,475)
     elif kind==1:
         dimensions=Vector2(clampf(r*2,80,300),60)
         center.y-=19
@@ -57,6 +66,13 @@ func sync()->void:
     used.fill(0)
     var s:PackedFloat32Array=host.data
     var count:=int(s[12])
+    var events:=forge_offset(s)+5+2*count
+    vignette.hide()
+    for i in int(s[events]):
+        var fx:=events+1+5*i
+        if int(s[fx])==4 and s[fx+4]<13.2:
+            vignette.show()
+            break
     var first:=53+9*int(s[11])
     var hits:int=host.play.unit_details(s)
     var detail:=hits+5*count

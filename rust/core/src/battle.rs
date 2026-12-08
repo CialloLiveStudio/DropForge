@@ -7,7 +7,7 @@ pub const CAMP: f32 = 225.;
 pub const BASE_MELEE_CONTACT_X: f32 = CAMP + 8.;
 pub const OUTPOST: f32 = 780.;
 pub const CRATES: [f32; 2] = [453., 605.];
-pub const GROUND: f32 = 494.;
+pub const GROUND: f32 = 524.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
@@ -99,6 +99,7 @@ pub enum DropKind {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Unit {
+    pub crystal: Option<usize>,
     pub id: u32,
     pub kind: Kind,
     pub ally: bool,
@@ -324,6 +325,11 @@ impl Battle {
         (nearest.map_or(CAMP, |u| u.x) + enemy) * 0.5
     }
     pub fn spawn(&mut self, kind: Kind, x: f32, mult: f32, _mods: &Modules) {
+        let crystal = if matches!(kind, Kind::Guard | Kind::Troll) {
+            Some(self.free_crystal_slot())
+        } else {
+            None
+        };
         let s = kind.stats();
         let hp = s.hp * mult;
         self.units.push(Unit {
@@ -337,6 +343,7 @@ impl Battle {
             rally: false,
             siege: false,
             siege_windup: 0,
+            crystal,
             shield: 0,
             burn: 0,
             poison: vec![],
@@ -408,10 +415,63 @@ impl Battle {
         for u in &mut self.units {
             if !u.ally && (u.x - center).abs() <= radius {
                 u.hit_flash = 3;
-                u.hp -= damage;
+                u.hp -= damage * if u.crystal.is_some() { 0.4 } else { 1. };
                 u.burn = u.burn.max(burn);
             }
         }
+    }
+    fn free_crystal_slot(&self) -> usize {
+        // At most two prisms on the table. Additional heavies share a socket.
+        (0..2)
+            .find(|slot| self.crystal_mask() & (1 << slot) == 0)
+            .unwrap_or(self.next_id as usize % 2)
+    }
+    pub fn crystal_mask(&self) -> u8 {
+        self.units
+            .iter()
+            .filter(|u| u.hp > 0.)
+            .filter_map(|u| u.crystal)
+            .fold(0, |mask, i| mask | (1 << i))
+    }
+    pub fn shatter(&mut self, slot: usize) -> Option<f32> {
+        let mut impact: Option<f32> = None;
+        for u in self
+            .units
+            .iter_mut()
+            .filter(|u| u.crystal == Some(slot) && u.hp > 0.)
+        {
+            u.crystal = None;
+            u.hp -= u.max_hp * 0.35;
+            u.stun = 120;
+            u.hit_flash = 5;
+            impact = Some(impact.map_or(u.x, |x| x.min(u.x)));
+        }
+        impact
+    }
+    pub(crate) fn wall_strike(&mut self, kind: Impact) -> f32 {
+        let front = self.frontline();
+        let (damage, knockback, radius) = match kind {
+            Impact::Mortar => (3., 2., 44.),
+            Impact::Pulse => (4., 0., f32::INFINITY),
+            Impact::Heavy => (28., 9., f32::INFINITY),
+            _ => unreachable!("only cannon impacts cause a wall strike"),
+        };
+        for u in &mut self.units {
+            if u.ally {
+                if kind == Impact::Pulse && u.star > 0 {
+                    u.energy = (u.energy + 15.).min(100.);
+                }
+            } else if (u.x - front).abs() < radius {
+                // Heavy ordnance chips siege plating even on a shielded troll.
+                if kind == Impact::Heavy && u.kind == Troll {
+                    u.hp -= u.max_hp * 0.018;
+                }
+                u.hp -= damage * if u.crystal.is_some() { 0.4 } else { 1. };
+                u.hit_flash = 4;
+                u.x = (u.x + knockback).min(OUTPOST);
+            }
+        }
+        front
     }
     pub fn resonate(&mut self) {
         for unit in self.units.iter_mut().filter(|u| u.ally && u.hp > 0.) {
@@ -453,19 +513,21 @@ impl Battle {
             // Siege crews engage defenders and expend their ram at the gate.
             let (crew_interval, first_crew) = if wave <= 4 { (8, 5) } else { (10, 7) };
             if self.spawned % crew_interval == first_crew {
+                let socket = self.free_crystal_slot();
                 let ram = self.units.last_mut().unwrap();
+                ram.crystal = Some(ram.crystal.unwrap_or(socket));
                 ram.kind = Guard;
                 ram.siege = true;
-                ram.max_hp = 1960. + 420. * wave as f32;
+                ram.max_hp = 2250. + 510. * wave as f32;
                 ram.hp = ram.max_hp;
                 ram.speed = 115. * 0.65;
-                ram.atk = 40.;
+                ram.atk = 60.;
                 ram.period = 54;
             }
             if wave <= 4 {
                 let enemy = self.units.last_mut().unwrap();
-                enemy.atk *= 1.8;
-                enemy.max_hp *= 1.65;
+                enemy.atk *= 2.0;
+                enemy.max_hp *= 2.12;
                 enemy.hp = enemy.max_hp;
             }
             self.spawned += 1;
@@ -753,7 +815,7 @@ impl Battle {
                 })
                 .clamp(CAMP, OUTPOST)
         } else if target.is_some() {
-            dest + range - 1.
+            dest + (x - dest).signum() * (range - 1.)
         } else {
             CAMP
         };
@@ -904,7 +966,7 @@ impl Battle {
                         }
                     }
                 }
-                t.hp -= damage;
+                t.hp -= damage * if t.crystal.is_some() { 0.4 } else { 1. };
                 if damage > 0. {
                     t.energy = (t.energy + 3.).min(100.);
                 }
@@ -1000,4 +1062,24 @@ impl Battle {
             self.units[i].cabinet_kill = true;
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[repr(u8)]
+pub enum Impact {
+    Mortar,
+    Pulse,
+    Heavy,
+    Death,
+    Ultimate,
+    Shatter,
+    Jackpot,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct WallEffect {
+    pub kind: Impact,
+    pub from: crate::Vec2,
+    pub x: f32,
+    pub age: u8,
 }

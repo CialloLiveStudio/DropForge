@@ -58,13 +58,13 @@ func update_effects()->void:
 		halos[i].visible=lit!=0 or s[SURGE_TIME]>0
 		halos[i].modulate.a=0.40 if lit else 0.20
 	charged.visible=s[7]>0
-	var split:=clampf(s[-2],168,792)
+	var split:=clampf(s[-2],536,1268)
 	for i in 2:
-		var width:=split-168 if i==0 else 792-split
-		rift[i].position=Vector2(168+width/2 if i==0 else split+width/2,502)
+		var width:=split-536 if i==0 else 1268-split
+		rift[i].position=Vector2(536+width/2 if i==0 else split+width/2,537)
 		rift[i].scale=Vector2(width,5)/rift[i].texture.get_size()
 	wave.visible=s[SURGE_TIME]>0
-	wave.position=Vector2(lerpf(176,790,1-s[SURGE_TIME]/60),472)
+	wave.position=Vector2(lerpf(548,1250,1-s[SURGE_TIME]/60),503)
 	var seen:=PackedInt32Array()
 	for i in int(s[11]):
 		var j:=17+9*i
@@ -97,7 +97,7 @@ func update_effects()->void:
 	for i in int(s[14]):
 		if int(s[burst+2]) in [12,22]:
 			for k in 6:
-				sparks[cursor]=Vector2(s[burst],493)
+				sparks[cursor]=Vector2(s[burst],514)
 				speed[cursor]=Vector2(k-2.5,-1-float(k%3)*0.7)
 				life[cursor]=12
 				cursor=(cursor+1)%life.size()
@@ -114,7 +114,7 @@ func update_effects()->void:
 		var j:=n+9*i
 		var kind:=int(s[j+2])
 		var tier:=int(s[j+5])
-		var rank_bonus:=maxf(0,s[extra+5*int(s[12])+7*i]-1)*0.09
+		var rank_bonus:=maxf(0,s[extra+5*int(s[12])+7*i]-1)*0.025
 		registry.apply(u,kind,1.0+rank_bonus)
 		u.z_index=3 if tier>0 else 2
 		var stride:=absf(sin(s[j]*0.35))*1.8 if s[j+6]==0 and s[j+8]==0 else 0.0
@@ -124,6 +124,13 @@ func update_effects()->void:
 		if kind==10 and s[state+3]>0:
 			u.position.y-=12*sin(PI*s[state+3]/22)
 		u.position.x+=sin(s[0]*2.2+i)*minf(2,s[extra+5*i+3])
+		var cool:=s[forge_offset(s)+5+2*i]
+		var slash:=s[extra+5*i+4]
+		var dir:=1 if s[j+3]>0 else -1
+		var wind:=clampf((10-cool)/9,0,1) if cool>0 and cool<10 else 0.0
+		u.rotation=deg_to_rad(dir*(18*slash/6-14*wind+stride))
+		u.scale*=Vector2(1+0.035*stride-0.12*wind,1-0.025*stride+0.055*wind)
+		u.position.x+=dir*(slash*1.5-3*s[extra+5*i+3])
 		u.material=flash if s[extra+5*i+3]>0 else null
 
 	# Move the caster sprite along the slash path. The simulation reserves its safe return point.
@@ -145,7 +152,7 @@ func _draw()->void:
 	var s:PackedFloat32Array=host.data
 	var c:=cabinet_offset(s)
 	var bats:=17+9*int(s[11])
-	var proj:=Vector2(1.18,0.805)
+	var proj:=Vector2(1.25,1.45)
 	for i in 3:
 		var j:=bats+4*i
 		var a:=Vector2(s[j],s[j+1])
@@ -158,7 +165,7 @@ func _draw()->void:
 		var d:=bays+12
 		var v:Vector2=host.target_points[k]
 		if not int(s[d+3])&(1<<k):
-			stamp("module_%02d"%int(s[d]),v,Vector2(18+2*(int(s[d])%3),12))
+			stamp("drop_target",v+Vector2(0,3),Vector2(25,32))
 		stamp("ball_t3" if int(s[-1])&(1<<k) else "center_post",host.lane_points[k],Vector2(8,7),MINT if int(s[-1])&(1<<k) else BRASS)
 		if int(s[16])==k:stamp("chevron_lit",host.lane_points[k]-Vector2(0,13),Vector2(13,8))
 	draw_set_transform(point(host.table.spinner),s[c],Vector2.ONE*0.77)
@@ -171,27 +178,18 @@ func _draw()->void:
 	stamp("center_post",point(host.table.post),Vector2(22,15) if s[c+3]>0 else Vector2(8,5))
 	stamp("kickback",project_point(Vector2(32,465)),Vector2(16,17),Color.WHITE if s[c+4]>0 else STEEL)
 	for i in 2:
-		if not int(s[c+6])&(1<<i):stamp("supply_crate",Vector2([453,605][i],487),Vector2(17,16))
-	for i in 5:
-		var lit:=i<int(s[bays+20]/20)
-		stamp("chevron_lit" if lit else "chevron_idle",Vector2(445+i*12,302),Vector2(10,6))
-	if s[SURGE_TIME]>0:
-		stamp("surge_wave",wave.position,Vector2(80,84))
-		for i in 18:
-			var lamp:=Vector2(344+16*i,10)
-			if (i+int(s[0]/4))%3!=0:
-				stamp("glow_gold",lamp,Vector2(13,13))
-				stamp("ball_t4",lamp,Vector2(4,4))
+		if not int(s[c+6])&(1<<i):stamp("supply_crate",Vector2([833,1021][i],511),Vector2(32,32))
+	draw_fortress(s,bays)
 	var rewards:=c+14+3*int(s[11])
 	for i in int(s[rewards]):
 		var n:=rewards+1+i*3
 		var t:=s[n+1]/54
-		var pos:=Vector2(s[n],482).lerp(Vector2(692,350),t)-Vector2(0,38*sin(PI*t))
+		var pos:=Vector2(s[n],508).lerp(Vector2(1150,66),t)-Vector2(0,38*sin(PI*t))
 		stamp("ball_t4",pos,Vector2(8,8))
 	var embers:=rewards+1+3*int(s[rewards])
 	for i in int(s[embers]):
 		var n:=embers+1+i*3
-		stamp("glow_crimson",Vector2(s[n],lerpf(s[n+1],494,pow(s[n+2]/20,1.5))),Vector2(12,27))
+		stamp("glow_crimson",Vector2(s[n],lerpf(s[n+1],524,pow(s[n+2]/20,1.5))),Vector2(12,27))
 	var j:=bays+24
 	var extra:=unit_details(s)
 	for i in int(s[12]):
@@ -216,8 +214,8 @@ func _draw()->void:
 	for i in int(s[13]):
 		var t:=1-s[j+2]/12
 		var style:=int(s[j+3])
-		var start:=Vector2(s[j],477)
-		var end:=Vector2(s[j+1],477)
+		var start:=Vector2(s[j],488)
+		var end:=Vector2(s[j+1],488)
 		if style in [7,8]:
 			stamp("rift",(start+end)/2,Vector2(maxf(2,start.distance_to(end)),3 if style==7 else 1.8),MINT)
 		else:
@@ -230,12 +228,12 @@ func _draw()->void:
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	for i in int(s[14]):
 		var extent:=maxf(8,s[j+1]*(1-s[j+2]/24))
-		stamp("glow_gold",Vector2(s[j],486),Vector2(extent*2,extent*0.55))
+		stamp("glow_gold",Vector2(s[j],517),Vector2(extent*2,extent*0.55))
 		j+=3
 	for i in life.size():
 		if life[i]>0:stamp("ball_t4",sparks[i],Vector2(2,3))
 	if s[-4]>0:
-		stamp("glow_emerald",Vector2(225+(36-s[-4])*9,474),Vector2(100,82))
+		stamp("glow_emerald",Vector2(550+(36-s[-4])*15,501),Vector2(100,82))
 	for i in int(s[11]):
 		j=17+9*i
 		var pos:=Vector2(s[j+1],s[j+2])
@@ -250,7 +248,8 @@ func _draw()->void:
 		if int(s[j+7])==0 and s[extra+12*int(s[12])]>0:
 			draw_ready_lane(pos,s[extra+12*int(s[12])+1])
 			pos.y-=1.5+1.5*sin(s[0]*0.08)
-		var size:=float(host.table.ball_radius)*2*Vector2(0.65 if pos.x>678 else 1.18,0.805)
+		var size:=float(host.table.ball_radius)*2*Vector2(1.25,1.45)
+		stamp("glow_emerald",pos,size*1.9,CLASS_COLORS[int(s[j+8])])
 		stamp("ball_shadow",pos+Vector2(2,3),size*1.6)
 		stamp("ball_t%d"%int(s[j+3]),pos,size*32/30)
 
@@ -264,10 +263,78 @@ func draw_ready_lane(seat:Vector2,age:float)->void:
 	stamp("glow_gold",seat,Vector2.ONE*(27+9*breath))
 	if age<33:
 		draw_arc(seat,6+age*0.75,0,TAU,32,Color(GOLD,1-age/33),2)
-	var seam_y:=332-fmod(age*1.35,210)
-	stamp("glow_gold",Vector2(704,seam_y),Vector2(8,64))
-	var badge:=PackedVector2Array([Vector2(563,375),Vector2(691,375),Vector2(697,381),Vector2(697,388),Vector2(691,394),Vector2(563,394),Vector2(557,388),Vector2(557,381)])
-	draw_colored_polygon(badge,INK)
-	badge.append(badge[0])
-	draw_polyline(badge,BRASS.lerp(GOLD,breath),1.4)
-	label(564,389,"新球就绪 · [SPACE] 发射",11,GOLD)
+
+func draw_fortress(s:PackedFloat32Array,bays:int)->void:
+	var f:=forge_offset(s)
+	var recoil:=Vector3.ZERO
+	var angle:=s[f+3]
+	var at:=point(host.table.swivel)
+	draw_set_transform(at,angle,Vector2.ONE)
+	draw_texture_rect(tex("swivel_barrel"),Rect2(-9,-11,49,25),false)
+	if s[f+4]>0:draw_dashed_line(Vector2(41,0),Vector2(137,0),GOLD,2,7)
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+	for k in 2:
+		if int(s[f+2])&(1<<k):
+			var pos:=point([host.table.crystal_left,host.table.crystal_right][k])
+			stamp("glow_crimson",pos,Vector2(52,58))
+			stamp("siege_crystal",pos,Vector2(27,38))
+	for item in host.table.pops:
+		var pos:=point(item)
+		var squash:=s[bays+1]/14 if pos.distance_to(Vector2(s[bays+4],s[bays+5]))<2 else 0.0
+		stamp("module_%02d"%int(s[bays]),pos,Vector2(47+6*squash,52-7*squash))
+	for i in int(s[12]):
+		if s[f+6+2*i]>=0:
+			var j:=bays+24+9*i
+			var height:=registry.heights[int(s[j+2])]
+			var pos:=Vector2(s[j],s[j+1]-height*0.49)
+			draw_arc(pos,height*0.54,0,TAU,12,Color(RED,0.65),3)
+	var events:=f+5+2*int(s[12])
+	var mounts:=[Vector2(522,214),Vector2(522,463),Vector2(522,554)]
+	for i in int(s[events]):
+		var j:=events+1+5*i
+		var kind:=int(s[j])
+		var age:=s[j+4]
+		var target:=Vector2(s[j+3],524 if kind>=3 else 502)
+		if kind==4 and age<14:
+			stamp("glow_gold",target,Vector2(180,120)*(1-age/14))
+		if kind==6:
+			label(157,434,"BANK CLEAR  /  JACKPOT",16,GOLD)
+			continue
+		if kind>=3:
+			shards(target,age)
+			if kind==5:shards(Vector2(s[j+1],s[j+2]),age)
+			continue
+		var barrel:=mini(kind,1)
+		var mount:Vector2=mounts[barrel]
+		var muzzle:=mount+Vector2(50,0).rotated(-0.22 if barrel==0 else 0.04)
+		var t:=age/18
+		recoil[barrel]=maxf(recoil[barrel],1-t)
+		draw_line(Vector2(s[j+1],s[j+2]),mount,Color(GOLD,(1-t)*0.7),2)
+		stamp("glow_gold",muzzle,Vector2(58,42)*(1-t))
+		if kind==0:
+			stamp("mortar_shell",muzzle.lerp(target,t)-Vector2(0,96*sin(PI*t)),Vector2(22,27))
+		else:
+			var end:=Vector2(1262,target.y-22)
+			draw_line(muzzle,end,Color(MINT,(1-t)*0.48),(10 if kind==1 else 25)*(1-t)+1)
+			draw_line(muzzle,end,Color(PAPER,1-t),2)
+		shards(target,age)
+	if s[-4]>0:
+		recoil.z=s[-4]/36
+		stamp("surge_wave",mounts[2]+Vector2(50+(36-s[-4])*14,-32),Vector2(84,110))
+	for k in 3:
+		draw_set_transform(mounts[k]-Vector2(recoil[k]*8,0),[-0.22,0.04,-0.12][k]+0.08*recoil[k],Vector2.ONE)
+		draw_texture_rect(tex(["mortar_barrel","pulse_barrel","shock_barrel"][k]),Rect2(-9,-16,61,32),false)
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+
+func shards(at:Vector2,age:float)->void:
+	for i in 8:
+		var t:=age/60.0
+		var vy:=105+17*(i%4)
+		var period:=2*vy/600.0
+		var u:=minf(t,period)
+		var y:float=-vy*u+300*u*u
+		if t>period:
+			u=minf(t-period,period*0.48)
+			y=-vy*0.48*u+300*u*u
+		var pos:=at+Vector2((i-3.5)*28*t,y)
+		stamp("shard",pos,Vector2(8,12),Color(0.36,0.40,0.45,1-age/48) if i%2 else Color(1,1,1,1-age/48))

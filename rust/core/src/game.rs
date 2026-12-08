@@ -56,6 +56,12 @@ impl Module {
     pub fn bay(self) -> usize {
         self as usize / 3
     }
+    pub fn class(self) -> crate::Ultimate {
+        use crate::Ultimate::*;
+        [
+            Jaunt, Slam, Slam, Beam, Beam, Frost, Dome, Dome, Venom, Slam, Jaunt, Frost,
+        ][self as usize]
+    }
     pub fn kind(self) -> Kind {
         use Kind::*;
         [
@@ -76,6 +82,9 @@ impl Default for Modules {
 }
 #[derive(Clone, Copy, Debug, Serialize, Default)]
 pub struct Metrics {
+    pub strikes: u32,
+    pub crystals: u32,
+    pub banks: u32,
     pub chevrons: u32,
     pub surges: u32,
     pub earned: u32,
@@ -142,6 +151,8 @@ pub struct Game {
     pub frame: u32,
     pub battle: Battle,
     pub metrics: Metrics,
+    pub effects: Vec<WallEffect>,
+    pub selected_ball: u32,
     pub flash: [u8; 4],
     pub contacts: [Vec2; 4],
     pub modules: Modules,
@@ -203,6 +214,8 @@ impl Game {
                 max_multiplier: 1,
                 ..Default::default()
             },
+            effects: vec![],
+            selected_ball: 1,
             flash: [0; 4],
             contacts: [Vec2::default(); 4],
             modules: Modules::default(),
@@ -217,12 +230,14 @@ impl Game {
         if self.phase != Phase::Battle {
             return None;
         }
+        let i = self.card_ball()?;
+        (self.balls[i].pips == 3 && self.balls[i].mode != Mode::Deployed).then_some(i)
+    }
+    pub(crate) fn card_ball(&self) -> Option<usize> {
         self.balls
             .iter()
-            .enumerate()
-            .filter(|(_, b)| b.manual_ready())
-            .max_by_key(|(_, b)| b.points)
-            .map(|(i, _)| i)
+            .position(|b| b.id == self.selected_ball)
+            .or_else(|| (!self.balls.is_empty()).then_some(0))
     }
     pub fn set_pull(&mut self, power: f32) {
         if self.phase == Phase::Battle && self.balls.iter().any(|b| b.mode == Mode::Ready) {
@@ -262,6 +277,18 @@ impl Game {
         if self.plunger_ball_ready {
             self.new_ball_alert_timer += 1;
         }
+        self.effects.retain_mut(|fx| {
+            fx.age += 1;
+            fx.age
+                < if matches!(
+                    fx.kind,
+                    Impact::Death | Impact::Ultimate | Impact::Shatter | Impact::Jackpot
+                ) {
+                    48
+                } else {
+                    18
+                }
+        });
         self.frame += 1;
         self.surge_age_left = self.surge_age_left.saturating_sub(1);
         for f in &mut self.flash {
@@ -295,7 +322,7 @@ impl Game {
         self.embers.retain_mut(|(origin, age)| {
             *age += 1;
             if *age == 20 {
-                self.battle.blast(screen_x(origin.x), 48., 12., 90);
+                self.battle.blast(deployment_x(origin.x), 48., 12., 90);
                 false
             } else {
                 true
@@ -317,12 +344,21 @@ impl Game {
         }
         self.chamber();
         let waiting = self.balls.iter().position(|b| b.mode == Mode::Ready);
-        if ((input.manual_drop && !self.last.manual_drop)
-            || (input.plunge && !self.last.plunge && input.drag.is_none() && waiting.is_none()))
+        let fire = input.plunge && !self.last.plunge && input.drag.is_none();
+        let swivel = self.balls.iter().position(|b| b.mode == Mode::Swivel);
+        if fire && let Some(i) = swivel {
+            self.balls[i].fire_swivel();
+            self.handle(i, Hit::SwivelFire);
+        } else if ((input.manual_drop && !self.last.manual_drop)
+            || (input.plunge && !self.last.plunge && input.drag.is_none()))
             && let Some(i) = self.manual_candidate()
         {
             let b = self.balls[i].clone();
-            self.hero(&b, screen_x(b.p.x).clamp(CAMP, OUTPOST), DropKind::Tactical);
+            self.hero(
+                &b,
+                deployment_x(b.p.x).clamp(CAMP, OUTPOST),
+                DropKind::Tactical,
+            );
             self.balls[i].mode = Mode::Deployed;
         }
         if let Some(i) = waiting
@@ -350,6 +386,7 @@ impl Game {
             self.lift = lift_flippers(old, input.left, input.right);
             let n = self.balls.len();
             for i in 0..n {
+                self.balls[i].crystals = self.battle.crystal_mask();
                 self.balls[i].post = self.post_timer > 0;
                 self.balls[i].kicker = self.kickback;
                 self.balls[i].gate_angle = self.gate_angle;
@@ -378,7 +415,17 @@ impl Game {
         }
         let fuses = self.battle.fuses;
         let alarm = self.battle.danger;
+        let casts = self.battle.casts;
         self.battle.step(self.wave, &mut self.rng);
+        if self.battle.casts > casts
+            && self
+                .battle
+                .zones
+                .iter()
+                .any(|z| z.star >= 2 && z.left + 1 >= z.duration)
+        {
+            self.effect(Impact::Ultimate, POD, self.battle.frontline());
+        }
         if self.battle.meteor_impact {
             self.emit("MeteorImpact", vec2(0., GROUND), None);
         }
@@ -390,6 +437,7 @@ impl Game {
         }
         for i in 0..self.battle.deaths.len() {
             let (kind, x, allied_kill) = self.battle.deaths[i];
+            self.effect(Impact::Death, POD, x);
             if matches!(kind, Kind::Guard | Kind::Troll) {
                 self.reward(Ammo::Standard, x);
             }
@@ -434,6 +482,10 @@ impl Game {
     /// Fixed exhibit inputs run through the same landing and ultimate systems as play.
     pub fn showcase_scene(&mut self, scene: u8) {
         *self = Self::new(19);
+        if scene >= 8 {
+            self.showcase_v10(scene - 8);
+            return;
+        }
         if scene >= 4 {
             self.showcase_v09(scene - 4);
             return;
@@ -476,6 +528,14 @@ impl Game {
             let mut ball = Ball::new(100 + i as u32);
             ball.points = 22;
             ball.traits = affix;
+            ball.class = match affix {
+                16 => crate::Ultimate::Beam,
+                32 => crate::Ultimate::Frost,
+                64 => crate::Ultimate::Dome,
+                8 => crate::Ultimate::Slam,
+                4 => crate::Ultimate::Venom,
+                _ => crate::Ultimate::Jaunt,
+            };
             self.hero(&ball, 350. + 128. * i as f32, DropKind::Drain);
             let hero = self.battle.units.last_mut().unwrap();
             hero.fall = 0;
@@ -509,6 +569,46 @@ impl Game {
         }
     }
 
+    fn showcase_v10(&mut self, index: u8) {
+        self.showcase_v09(if index == 3 { 3 } else { 0 });
+        self.balls = vec![Ball::new(1)];
+        self.plunger_ball_ready = index == 0;
+        if index != 0 {
+            self.balls[0].free(CRYSTALS[0], vec2(-222., 310.));
+        }
+        if index != 3 {
+            let mut hero = Ball::new(2);
+            hero.class = crate::Ultimate::Beam;
+            hero.points = 10;
+            self.hero(&hero, 430., DropKind::Tactical);
+            let h = self.battle.units.last_mut().unwrap();
+            h.fall = 0;
+            h.star = 2;
+            self.battle.spawn(Kind::Guard, 630., 16., &self.modules);
+            if index == 1 {
+                self.handle(0, Hit::Crystal(0));
+                for _ in 0..5 {
+                    self.step(Input::default());
+                }
+            }
+            if index == 2 {
+                self.battle
+                    .units
+                    .iter_mut()
+                    .find(|u| u.star > 0)
+                    .unwrap()
+                    .energy = 100.;
+                for _ in 0..26 {
+                    self.step(Input::default());
+                }
+                self.balls[0].pips = 3;
+                self.balls[0].class = crate::Ultimate::Beam;
+            }
+        } else {
+            self.phase = Phase::Upgrade;
+            self.offers = vec![Module::Frost, Module::Ward, Module::Mine];
+        }
+    }
     fn showcase_v09(&mut self, index: u8) {
         self.battle.reserve_showcase_roster(self.battle.quota);
         if index == 0 {
@@ -590,9 +690,17 @@ impl Game {
             let mut ball = Ball::new(32 + i as u32);
             ball.points = 18;
             ball.traits = affix;
+            ball.class = match affix {
+                16 => crate::Ultimate::Beam,
+                32 => crate::Ultimate::Frost,
+                64 => crate::Ultimate::Dome,
+                8 => crate::Ultimate::Slam,
+                4 => crate::Ultimate::Venom,
+                _ => crate::Ultimate::Jaunt,
+            };
             // The roster exhibit includes every class, independently of the four-seat combat cap.
             self.battle.spawn(
-                crate::Ultimate::primary(&ball).hero_kind(),
+                ball.class.hero_kind(),
                 250. + 82. * i as f32,
                 6.,
                 &self.modules,
@@ -600,7 +708,7 @@ impl Game {
             let h = self.battle.units.last_mut().unwrap();
             h.star = 3;
             h.tier = 4;
-            h.ultimate = crate::Ultimate::primary(&ball);
+            h.ultimate = ball.class;
             h.energy = if index == 2 { 100. } else { 50. };
             h.traits = affix;
         }
@@ -655,7 +763,7 @@ impl Game {
                 if let Some(b) = self.balls.iter_mut().find(|b| b.id == self.spin_owner) {
                     b.points = b.points.saturating_add(1);
                 }
-                if let Some(u) = self.unit(Kind::Vanguard, screen_x(SPINNER.x)) {
+                if let Some(u) = self.unit(Kind::Vanguard, deployment_x(SPINNER.x)) {
                     u.fall = 30;
                     u.origin_y = screen_y(SPINNER.y);
                 }
@@ -711,18 +819,55 @@ impl Game {
             return None;
         }
         let scale =
-            UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 2.8 } else { 0.75 };
+            UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 3.1 } else { 0.49 };
         self.battle.spawn(kind, x, scale, &self.modules);
         self.metrics.units += 1;
         self.battle.units.last_mut()
     }
+    fn charge(&mut self, i: usize, bay: usize, add: bool) {
+        let b = &mut self.balls[i];
+        self.selected_ball = b.id;
+        b.binding = self.modules.0[bay];
+        b.class = b.binding.class();
+        b.pips = (b.pips + u8::from(add)).min(3);
+    }
+    fn effect(&mut self, kind: Impact, from: Vec2, x: f32) {
+        self.effects.push(WallEffect {
+            kind,
+            from,
+            x,
+            age: 0,
+        });
+    }
+    fn strike(&mut self, kind: Impact, from: Vec2) {
+        let x = self.battle.wall_strike(kind);
+        self.effect(kind, from, x);
+        self.metrics.strikes += 1;
+        if kind == Impact::Heavy {
+            self.emit("Barrage", from, Some(x));
+        }
+    }
     fn handle(&mut self, ball: usize, h: Hit) {
         match h {
+            Hit::Crystal(slot) => {
+                if let Some(x) = self.battle.shatter(slot) {
+                    self.metrics.crystals += 1;
+                    self.charge(ball, 0, true);
+                    self.strike(Impact::Heavy, CRYSTALS[slot]);
+                    self.effect(Impact::Shatter, CRYSTALS[slot], x);
+                }
+            }
+            Hit::SwivelFire => {
+                self.charge(ball, 1, true);
+                self.strike(Impact::Heavy, SWIVEL);
+            }
             Hit::Chevron(i) => {
                 let lit = self.spotlight & (1 << i) != 0;
                 let b = &mut self.balls[ball];
                 b.points = b.points.saturating_add(if lit { 2 } else { 1 });
                 if lit {
+                    self.charge(ball, [1, 1, 0, 2, 2][i], true);
+                    self.strike(Impact::Pulse, CHEVRONS[i]);
                     self.metrics.chevrons += 1;
                     self.combo += 1;
                     self.set_multiplier((self.multiplier + 1).min(4));
@@ -744,6 +889,7 @@ impl Game {
                         }
                         self.metrics.surges += 1;
                         self.surge_age_left = 60;
+                        self.strike(Impact::Heavy, CHEVRONS[i]);
                         self.battle.resonate();
                         self.emit("Surge", CHEVRONS[i], Some(CAMP));
                     }
@@ -764,7 +910,7 @@ impl Game {
                     for _ in 0..2 {
                         self.unit(Kind::Elite, CAMP + 12.);
                     }
-                    self.battle.camp_hp = (self.battle.camp_hp + 18.).min(100.);
+                    self.battle.camp_hp = (self.battle.camp_hp + 10.).min(100.);
                     self.metrics.skills += 1;
                     self.emit("Skill", LANES[i], Some(CAMP + 12.));
                 } else {
@@ -784,6 +930,7 @@ impl Game {
                 self.module_hit(ball, 1, RAMP, None);
             }
             Hit::Orbit => {
+                self.charge(ball, 2, true);
                 self.metrics.orbits += 1;
                 self.emit("Orbit", ORBIT, None);
             }
@@ -837,14 +984,29 @@ impl Game {
     fn module_hit(&mut self, i: usize, bay: usize, at: Vec2, target: Option<usize>) {
         let m = self.modules.0[bay];
         let b = &mut self.balls[i];
-        if b.hit_delay > 0 {
+        let delayed = b.hit_delay > 0 && target.is_none() && bay != 0;
+        if bay == 0 {
+            b.pop_chain = b.pop_chain.wrapping_add(1);
+        }
+        let add = bay != 0 || b.pop_chain.is_multiple_of(3);
+        self.charge(i, bay, add);
+        self.strike(
+            if matches!(bay, 1 | 2) {
+                Impact::Pulse
+            } else {
+                Impact::Mortar
+            },
+            at,
+        );
+        let x = deployment_x(at.x);
+        self.emit(["Pop", "Ramp", "Drop", "Sling"][bay], at, Some(x));
+        let b = &mut self.balls[i];
+        if delayed {
             return;
         }
         b.hit_delay = 29;
         b.points = b.points.saturating_add(1);
         b.traits |= m.affix();
-        let count = &mut b.absorbed[m.affix().trailing_zeros() as usize];
-        *count = count.saturating_add(1);
         self.flash[bay] = 14;
         self.contacts[bay] = at;
         self.post_hits += 1;
@@ -856,13 +1018,11 @@ impl Game {
             self.embers.push((at, 0));
         }
         self.combo += 1;
-        let x = screen_x(at.x);
         if let Some(u) = self.unit(m.kind(), x) {
             u.fall = 30;
             u.origin_y = screen_y(at.y);
             u.traits = m.affix();
         }
-        self.emit(["Pop", "Ramp", "Drop", "Sling"][bay], at, Some(x));
         match m {
             Module::Bumper => self.metrics.bumpers += 1,
             Module::Furnace => self.balls[i].capture(at),
@@ -876,7 +1036,7 @@ impl Game {
                     .max_by(f32::total_cmp)
                     .unwrap_or(OUTPOST);
                 self.battle.shots.push(Shot {
-                    from: screen_x(at.x),
+                    from: deployment_x(at.x),
                     to: x,
                     ally: true,
                     ticks: 12,
@@ -926,6 +1086,10 @@ impl Game {
             if self.drops == [true; 3] {
                 self.drops = [false; 3];
                 self.lock_lit = true;
+                self.metrics.banks += 1;
+                self.effect(Impact::Jackpot, at, self.battle.frontline());
+                self.charge(i, 2, true);
+                self.strike(Impact::Heavy, at);
                 if m == Module::Targets {
                     self.battle.blast(OUTPOST, OUTPOST - CAMP + 30., 42., 0);
                     self.metrics.barrages += 1;
@@ -938,15 +1102,15 @@ impl Game {
     }
     fn hero(&mut self, b: &Ball, x: f32, drop: DropKind) {
         let tier = b.tier();
-        let class = crate::Ultimate::primary(b);
+        let class = b.class;
         self.battle.spawn(
             class.hero_kind(),
             x,
             [1., 1.5, 2.2, 3.2][tier - 1]
                 * match drop {
-                    DropKind::Drain => 1.,
+                    DropKind::Drain => 0.28,
                     DropKind::Super => 1.35,
-                    DropKind::Tactical => 3.,
+                    DropKind::Tactical => 3.4,
                 }
                 * if b.ammo == Ammo::Gold { 1.2 } else { 1. },
             &self.modules,
@@ -1006,10 +1170,13 @@ impl Game {
         } else {
             self.battle.frontline().min(600.)
         };
-        if b.tier() == 1 {
-            if let Some(recruit) = self.unit(Kind::Vanguard, x) {
-                recruit.fall = 30;
-                recruit.origin_y = 374.;
+        if b.pips < 3 {
+            for member in 0..=b.pips {
+                let landing = (x - 6. * f32::from(member)).max(CAMP);
+                if let Some(recruit) = self.unit(b.binding.kind(), landing) {
+                    recruit.fall = 30;
+                    recruit.origin_y = screen_y(b.p.y);
+                }
             }
         } else {
             self.hero(&b, x, DropKind::Drain);
@@ -1024,9 +1191,16 @@ impl Game {
 #[path = "game_tests.rs"]
 mod tests;
 
-pub fn screen_x(x: f32) -> f32 {
+pub fn deployment_x(x: f32) -> f32 {
     678. + (x - 370.) * if x > 370. { 0.65 } else { 1.18 }
 }
 pub fn screen_y(y: f32) -> f32 {
-    4. + (y - 48.) * 0.805
+    24. + (y - 48.) * 1.45
+}
+
+pub fn screen_x(x: f32) -> f32 {
+    460. + (x - 370.) * if x > 370. { 1.08 } else { 1.25 }
+}
+pub fn field_x(x: f32) -> f32 {
+    550. + (x - CAMP) * 1.24
 }
