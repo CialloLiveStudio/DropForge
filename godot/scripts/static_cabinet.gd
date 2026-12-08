@@ -1,102 +1,74 @@
 extends "res://scripts/forge_art.gd"
 
-func _draw()->void:
-	var t:Dictionary=host.table
-	box(0,0,960,540,INK)
-	box(0,0,162,540,PANEL)
-	box(798,0,162,540,PANEL)
-	for x in [12,810]:
-		line(x,77,x+138,77,STEEL)
-		line(x,505,x+138,505,STEEL)
-	label(14,28,"DROP / FORGE",21,MINT)
-	label(14,53,"弹珠铸造战线",15)
-	label(14,99,"CAMPAIGN    /    战况",12,MINT)
-	label(14,161,"我方营地",12)
-	label(14,205,"本旗敌军",12)
-	label(14,268,"FORGE    /    主球监视器",12,MINT)
-	label(14,393,"CONTROL    /    操作",12,MINT)
-	label(14,419,"[A/←] 左摆臂",12)
-	label(14,442,"[D/→] 右摆臂",12)
-	label(14,465,"[SPACE 发球]  按住蓄力",12)
-	label(14,488,"[W 轻推]  [S/SPACE 空投]",11)
-	label(14,526,"DROP FORGE     /     V0.6.1",11,STEEL)
-	label(807,28,"BAY CONTROL",20,MINT)
-	label(807,53,"机台模块",15)
+var bay_art:=Node2D.new()
+var last_install:=PackedInt32Array()
+
+func caption(parent:Node,x:float,baseline:float,title:String,px:int,color:=PAPER)->void:
+	var l:=Label.new()
+	l.text=title
+	l.add_theme_font_override("font",FONT)
+	l.add_theme_font_size_override("font_size",px)
+	l.add_theme_color_override("font_color",color)
+	l.position=Vector2(x,baseline-FONT.get_ascent(px))
+	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+
+func _ready()->void:
+	sprite("hud_panel",Vector2(80,270),Vector2(159,538),self)
+	sprite("hud_panel",Vector2(880,270),Vector2(159,538),self)
+	sprite("playfield_base",Vector2(480,195),Vector2(464,390),self)
+	sprite("cabinet_frame_glass",Vector2(480,195),Vector2(464,390),self)
+	sprite("trench_bridge_bg",Vector2(480,465),Vector2(624,150),self)
+	sprite("palmette",Vector2(205,309),Vector2(58,80),self)
+	sprite("palmette",Vector2(753,211),Vector2(36,50),self)
+	sprite("drop_pod",point(host.table.pod),Vector2(1.18,0.805)*float(host.table.pod_mouth)*64/27,self)
+	sprite("magnet_disc",point(host.table.saucer),Vector2(1.18,0.805)*13*64/27,self)
+	sprite("lock",point(host.table.lock),Vector2(25,20),self)
+	for entry in [[host.table.pod,"DROP POD",-24,-17],[host.table.saucer,"MAGNET",-16,18],
+			[host.table.lock,"LOCK",-11,-14],[host.table.ramp,"WIRE",13,-12]]:
+		var at:=point(entry[0])
+		caption(self,at.x+entry[2],at.y+entry[3],entry[1],8,BRASS)
+	for entry in [
+		[14,24,"DROP FORGE",20,BRASS],[14,49,"弹珠铸造战线",14,PAPER],
+		[14,91,"CAMPAIGN   /   战况",11,BRASS],[14,160,"我方营地",12,PAPER],[14,204,"本旗敌军",12,PAPER],
+		[14,263,"FORGE   /   主球监视器",11,BRASS],[14,398,"CONTROL   /   操作",11,BRASS],
+		[14,420,"[A/←]  左摆臂",12,PAPER],[14,441,"[D/→]  右摆臂",12,PAPER],
+		[14,463,"[SPACE]  按住蓄力",12,PAPER],[14,485,"[W] 轻推   [S] 空投",12,PAPER],
+		[14,521,"CLOUDBANK  /  V0.7.0",10,BRASS],
+		[811,24,"BAY CONTROL",19,BRASS],[811,49,"机台模块",14,PAPER],
+		[811,411,"CHAIN   /   全局倍率",11,BRASS],[811,476,"MULTIBALL",11,PAPER],
+		[811,520,"ORBITAL SYSTEMS",10,BRASS],
+		[173,30,"BALL SAVE",10,BRASS],[173,107,"SHOT MAP",10,BRASS],
+		[173,130,"I     风车",11,PAPER],[173,150,"II    高架",11,PAPER],[173,170,"III   核心",11,PAPER],
+		[173,190,"IV   空投",11,PAPER],[173,210,"V    分流",11,PAPER],
+		[721,30,"SPOTLIGHT",10,BRASS],[721,109,"MAGAZINE",10,BRASS],
+		[721,133,"铁球",11,PAPER],[721,153,"重金球",11,GOLD],[721,173,"火焰球",11,ORANGE],
+		[721,252,"PLUNGER",10,BRASS],[721,277,"I     96%",11,PAPER],[721,297,"II    55%",11,PAPER],[721,317,"III   75%",11,PAPER],
+		[179,407,"VIADUCT   /   战壕",11,BRASS],[204,518,"营地",10,MINT],[735,518,"入侵",10,RED]]:
+		caption(self,entry[0],entry[1],entry[2],entry[3],entry[4])
+	add_child(bay_art)
+
+func install(mods:PackedInt32Array)->void:
+	if mods==last_install:return
+	last_install=mods.duplicate()
+	for child in bay_art.get_children():
+		bay_art.remove_child(child)
+		child.queue_free()
 	for i in 4:
-		var y:=89+74*i
-		var m:int=host.installed[i]
-		box(805,y,147,66,INK)
-		box(805,y,3,66,COLORS[m])
-		label(813,y+16,"%02d  /  %s"%[i+1,BAYS[i]],10,COLORS[m])
-		label(813,y+38,NAMES[m],16)
-		label(813,y+55,MINIONS[m]+"  ·  "+TRAITS[AFFIX[m]],11)
-	label(807,416,"CHAIN  /  全局倍率",12,MINT)
-	label(807,479,"MULTIBALL",12)
-	label(807,526,"ORBITAL SYSTEMS",11,STEEL)
-	box(256,4,448,386,Color("#0B101A"))
-	box(679,100,24,274,INK)
-	for wall in t.walls: capsule(xy(wall[0]),xy(wall[1]),1.5,PAPER)
-	capsule(xy(t.gate[0]),xy(t.gate[1]),1.,GOLD)
-	for arc in host.launch_arcs:draw_polyline(arc,Color(STEEL,0.55),1)
-	for k in 8:
-		line(682,337-k*3,699,334-k*3,STEEL,1)
-	for v in t.lanes: draw_circle(point(v),4,STEEL)
-	var p:=point(t.lock)
-	draw_circle(p,12,INK)
-	draw_arc(p,13,0,TAU,24,GOLD,2)
-	label(p.x-18,p.y-18,"MB LOCK",10,GOLD)
-	p=point(t.pod)
-	var mouth:=float(t.pod_mouth)
-	capsule(xy(t.pod),xy(t.pod),mouth,MINT)
-	capsule(xy(t.pod),xy(t.pod),mouth-2,INK)
-	draw_arc(p,7,PI*0.15,PI*0.85,12,GOLD,1.5)
-	label(p.x-25,p.y-20,"DROP POD",10,MINT)
-	for offset in [-1,1]:
-		line(p.x+offset*20,p.y-4,p.x+offset*26,p.y-4,MINT,1)
-		line(p.x+offset*20,p.y+4,p.x+offset*26,p.y+4,MINT,1)
-	for v in t.pops:
-		p=point(v)
-		capsule(xy(v),xy(v),float([15,13,17][host.installed[0]]),COLORS[host.installed[0]])
-		draw_circle(p,5,INK)
-	p=point(t.ramp)
-	for i in range(1,host.rail.size(),2):
-		draw_line(host.rail[i-1],host.rail[i],Color(MINT,0.25),2)
-	draw_line(point(t.mouth[0]),point(t.mouth[1]),COLORS[host.installed[1]],2)
-	draw_circle(p,4,COLORS[host.installed[1]])
-	draw_arc(p,7,0,TAU,16,PAPER,2)
-	label(p.x+10,p.y+4,"WIRE",10,PAPER)
-	p=point(t.saucer)
-	draw_circle(p,12,INK)
-	draw_arc(p,13,0,TAU,24,MINT,2)
-	label(p.x-18,p.y+26,"SAUCER",9,MINT)
-	for tri in t.slings:
-		var verts:=PackedVector2Array()
-		var logical:=PackedVector2Array()
-		for v in tri: logical.append(xy(v))
-		logical[1].y-=float(host.installed[3]-9)*6.0
-		for i in 3:
-			var v:=logical[i]
-			verts.append(point({"x":v.x,"y":v.y}))
-			capsule(v,logical[(i+1)%3],1.,PAPER)
-		draw_colored_polygon(verts,COLORS[host.installed[3]])
-	for k in 5:box(433+k*12,316,8,2,STEEL)
-	for i in 3: label([306,487,651][i],368,["L","FRONT","R"][i],10,MINT)
-	for i in 6: box(178,35+i*7,38,3,STEEL)
-	label(175,24,"BALL SAVE",11,MINT)
-	label(175,106,"SHOT MAP",11,MINT)
-	for i in 3:
-		label(178,128+19*i,["L   风车高架","C   核心立靶","R   分流空投"][i],11)
-	label(715,106,"MAGAZINE",11,MINT)
-	for i in 3:
-		draw_circle(Vector2(720,123+i*18),3,AMMO_COLORS[i])
-		label(730,127+i*18,["铁球","重金球","火焰球"][i],11)
-	label(275,349,"KICK",9,MINT)
-	box(168,390,624,146,Color("#121722"))
-	line(256,389,704,389,STEEL,2)
-	label(179,409,"FIELD   /   战壕",11,PAPER)
-	draw_dashed_line(Vector2(365,420),Vector2(365,510),Color("#95303e"),1,4)
-	box(213,463,23,32,STEEL)
-	box(218,451,16,18,PANEL)
-	box(221,455,10,3,MINT)
-	label(204,519,"营地",10,MINT)
-	label(733,519,"入侵",10,ORANGE)
+		var m:=mods[i]
+		var y:=81+74*i
+		sprite("upgrade_card",Vector2(879,y+33),Vector2(143,66),bay_art)
+		sprite("module_%02d"%m,Vector2(932,y+35),Vector2(21,21),bay_art)
+		caption(bay_art,817,y+15,BAYS[i],10,BRASS)
+		caption(bay_art,817,y+36,NAMES[m],14)
+		caption(bay_art,817,y+53,MINIONS[m]+" · "+TRAITS[AFFIX[m]],10,MINT)
+	for v in host.table.pops:
+		sprite("module_%02d"%mods[0],point(v),Vector2(1.18,0.805)*float([15,13,17][mods[0]])*64/26,bay_art)
+	sprite("module_%02d"%mods[1],point(host.table.ramp),Vector2(34,18),bay_art)
+	for side in 2:
+		var key:="sling_%d_%d"%[side,mods[3]-9]
+		var dim:=tex(key).get_size()
+		var tri:PackedVector2Array=host.table.slings[side]
+		var a:=point(tri[0])
+		var b:=point(tri[2])
+		sprite(key,Vector2(minf(a.x,b.x),a.y)-Vector2(3,3)+dim/2,dim,bay_art)

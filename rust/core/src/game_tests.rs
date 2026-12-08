@@ -244,7 +244,7 @@ fn snapshot_matches_simulation() {
     g.handle(0, Hit::Pop(0));
     let mut v = vec![];
     g.pack(&mut v);
-    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 3 + 28);
+    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 5 + 32);
     assert_eq!(
         &v[17..24],
         &[1., screen_x(FEED.x), screen_y(FEED.y), 1., 1., 1., 1.]
@@ -723,10 +723,65 @@ fn test_allied_formation_no_clumping() {
 }
 
 #[test]
+fn test_chevron_spotlight_mission_and_resonance() {
+    let mut game = Game::new(19);
+    game.battle.spawn(Kind::Knight, CAMP, 1., &game.modules);
+    game.battle.spawn(Kind::Goblin, OUTPOST, 1., &game.modules);
+    game.battle.spawn(Kind::Vanguard, CAMP, 1., &game.modules);
+    for u in &mut game.battle.units {
+        u.hp = u.max_hp * 0.45;
+    }
+    game.battle.units[2].hp = 0.;
+    let enemy_hp = game.battle.units[1].hp;
+    game.balls.push(Ball::new(2));
+    let unlit = (0..5).find(|i| game.spotlight & (1 << i) == 0).unwrap();
+    game.handle(0, Hit::Chevron(unlit));
+    assert_eq!((game.balls[0].points, game.metrics.chevrons), (1, 0));
+    for n in 1..=3 {
+        let i = game.spotlight.trailing_zeros() as usize;
+        game.balls[0].free(CHEVRONS[i] + vec2(0., 1.), vec2(0., -600.));
+        let mut hits = Vec::new();
+        game.balls[0].step([0.; 3], [0.; 3], false, [false; 3], 0, &mut hits);
+        assert!(hits.contains(&Hit::Chevron(i)));
+        for h in hits {
+            game.handle(0, h);
+        }
+        assert_eq!(game.spotlight & (1 << i), 0);
+        assert!((1..=2).contains(&game.spotlight.count_ones()));
+        assert_eq!(
+            (game.metrics.chevrons, game.combo, game.multiplier),
+            (n, n, n as u8 + 1)
+        );
+    }
+    assert_eq!((game.balls[0].points, game.balls[1].points), (9, 2));
+    let units = &game.battle.units;
+    assert!((units[0].hp / units[0].max_hp - 0.65).abs() < 1e-5);
+    assert_eq!(
+        (units[0].frenzy, units[1].frenzy, units[2].frenzy),
+        (240, 0, 0)
+    );
+    assert_eq!((units[1].hp, units[2].hp), (enemy_hp, 0.));
+    assert_eq!(
+        game.events.iter().filter(|e| e.kind == "Chevron").count(),
+        3
+    );
+    assert_eq!(game.events.iter().filter(|e| e.kind == "Surge").count(), 1);
+    let mut packed = Vec::new();
+    game.pack(&mut packed);
+    assert_eq!(
+        &packed[packed.len() - 11..packed.len() - 7],
+        &[game.spotlight as f32, 3., 1., 60.]
+    );
+}
+
+#[test]
 fn test_center_drain_gap_ratio() {
     let gap = (tip(1, 0.) - tip(0, 0.)).len() - 2. * FLIP_RADIUS;
     let ratio = gap / (2. * RADIUS);
-    assert!(ratio > 1.65 && ratio < 1.75, "clear gap {ratio} diameters");
+    assert!(
+        (2.35..=2.65).contains(&ratio),
+        "clear gap {ratio} diameters"
+    );
     let mut g = Game::new(19);
     for lane in 0..3 {
         g.handle(0, Hit::Lane(lane, false));
@@ -736,7 +791,7 @@ fn test_center_drain_gap_ratio() {
 
 #[test]
 fn test_drop_pod_magnetic_capture_tier_gated() {
-    assert_eq!((POD_MOUTH, POD_FIELD), (16. * 1.25, 2.6 * RADIUS));
+    assert_eq!((POD_MOUTH, POD_FIELD), (16. * 1.25, 2.1 * RADIUS));
     for points in [0, 4, 9] {
         let mut g = Game::new(19);
         g.battle.quota = 0;

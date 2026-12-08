@@ -112,6 +112,8 @@ pub struct Unit {
     pub chill: u16,
     pub aura: u16,
     pub cabinet_kill: bool,
+    pub hit_flash: u8,
+    pub slash: u8,
     pub frenzy: u16,
     pub quality: f32,
     pub speed: f32,
@@ -195,7 +197,7 @@ impl Battle {
         }
     }
     fn quota(wave: usize) -> usize {
-        [15, 21, 27, 33, 54][wave - 1]
+        [8, 12, 15, 19, 34][wave - 1]
     }
     pub fn next_flag(&mut self, wave: usize) {
         self.elapsed = 0;
@@ -245,6 +247,8 @@ impl Battle {
             chill: 0,
             aura: 0,
             cabinet_kill: false,
+            hit_flash: 0,
+            slash: 0,
             frenzy: 0,
             quality: 1.,
             speed: s.speed,
@@ -291,9 +295,16 @@ impl Battle {
         }
         for u in &mut self.units {
             if !u.ally && (u.x - center).abs() <= radius {
+                u.hit_flash = 3;
                 u.hp -= damage;
                 u.burn = u.burn.max(burn);
             }
+        }
+    }
+    pub fn resonate(&mut self) {
+        for unit in self.units.iter_mut().filter(|u| u.ally && u.hp > 0.) {
+            unit.hp = (unit.hp + 0.2 * unit.max_hp).min(unit.max_hp);
+            unit.frenzy = unit.frenzy.max(240);
         }
     }
     pub fn pulse(&mut self) {
@@ -305,6 +316,8 @@ impl Battle {
     }
     pub fn step(&mut self, wave: usize, rng: &mut Rng) {
         for u in &mut self.units {
+            u.hit_flash = u.hit_flash.saturating_sub(1);
+            u.slash = u.slash.saturating_sub(1);
             u.cabinet_kill = u.hp <= 0.;
         }
         self.meteor_impact = false;
@@ -319,7 +332,7 @@ impl Battle {
                 roster[self.spawned % roster.len()]
             };
             let scale = if k == Troll {
-                120.
+                142.
             } else {
                 (1.55 + 0.24 * wave as f32) * 2.1
             };
@@ -333,19 +346,24 @@ impl Battle {
                 ram.max_hp = 1960. + 420. * wave as f32;
                 ram.hp = ram.max_hp;
                 ram.speed = 115.;
-                ram.atk = 35.;
+                ram.atk = 40.;
                 ram.period = 35;
             }
             if wave <= 4 {
                 let enemy = self.units.last_mut().unwrap();
-                enemy.max_hp *= 0.75;
+                enemy.max_hp *= 0.75 * 0.73;
                 enemy.hp = enemy.max_hp;
             }
             self.spawned += 1;
             let interval = if self.spawned < self.quota * 3 / 4 {
-                2700
+                2070
             } else {
-                900
+                690
+            };
+            let interval = if wave == 5 {
+                interval * 3 / 4
+            } else {
+                interval
             };
             self.next_spawn += interval / self.quota as u32 + rng.below(6);
         }
@@ -426,13 +444,13 @@ impl Battle {
                     }
                 }
                 self.act(i);
-                self.units[i].frenzy = self.units[i].frenzy.saturating_sub(1);
             }
         }
         // Resolve simultaneous landings after movement. Enemies receive the same
         // full stun duration regardless of their order in the unit array.
         for i in 0..self.units.len() {
             let u = &mut self.units[i];
+            u.frenzy = u.frenzy.saturating_sub(1);
             if u.fall > 0 {
                 u.fall -= 1;
                 if u.fall == 0 {
@@ -653,6 +671,9 @@ impl Battle {
             self.blast(dest, 35., power * 0.4, 0);
         }
         self.units[i].cooldown = period;
+        if range <= 80. {
+            self.units[i].slash = 6;
+        }
         if range > 80. {
             self.shots.push(Shot {
                 from: x,
@@ -676,6 +697,7 @@ impl Battle {
                 if affix & 32 != 0 {
                     t.chill = 90;
                 }
+                t.hit_flash = 3;
                 t.hp -= (if (t.traits | t.aura) & 2 != 0 {
                     0.75
                 } else {

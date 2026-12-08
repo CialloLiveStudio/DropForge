@@ -3,7 +3,7 @@ use std::ops::{Add, Mul, Sub};
 
 pub const DT: f32 = 1.0 / 240.0;
 const GRAVITY: f32 = 487.5;
-pub const RADIUS: f32 = 5.0;
+pub const RADIUS: f32 = 5.45;
 const SKIN: f32 = 0.008;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
@@ -62,8 +62,8 @@ pub const WALLS: &[(Vec2, Vec2)] = &[
     (vec2(392., 76.), vec2(405., 105.)),
     (vec2(405., 105.), vec2(405., 124.)),
     (vec2(370., 135.), vec2(370., 510.)),
-    (vec2(53., 423.), vec2(105., 449.)),
-    (vec2(330., 423.), vec2(273., 449.)),
+    (vec2(53., 423.), vec2(103., 449.)),
+    (vec2(330., 423.), vec2(275., 449.)),
 ];
 pub const SLINGS: [[Vec2; 3]; 2] = [
     [vec2(50., 346.), vec2(62., 390.), vec2(93., 406.)],
@@ -83,7 +83,7 @@ pub fn gate_tip(open: f32) -> Vec2 {
 }
 pub const POD: Vec2 = vec2(265., 137.);
 pub const POD_MOUTH: f32 = 20.;
-pub const POD_FIELD: f32 = 2.6 * RADIUS;
+pub const POD_FIELD: f32 = 2.1 * RADIUS;
 pub const POST_TICKS: u16 = 330;
 pub const LOCK: Vec2 = vec2(340., 138.);
 pub const RAMP: Vec2 = vec2(65., 241.);
@@ -112,9 +112,18 @@ pub fn launch_nodes(start: Vec2, lane: usize, compression: f32) -> [Vec2; 6] {
 }
 pub const ORBIT: Vec2 = vec2(323., 202.);
 pub const GATE: [Vec2; 2] = [vec2(370., 135.), vec2(405., 124.)];
+// Upfield crossings of the five inlaid lane arrows, in table pixels.
+pub const CHEVRONS: [Vec2; 5] = [
+    vec2(42., 290.),
+    vec2(85., 281.),
+    vec2(193., 307.),
+    vec2(271., 178.),
+    vec2(323., 238.),
+];
+pub const CHEVRON_HALF_WIDTH: f32 = 17.;
 pub const FEED: Vec2 = vec2(392., 458.);
-pub const PIVOTS: [Vec2; 3] = [vec2(105., 449.), vec2(273., 449.), vec2(367., 301.)];
-const LENGTH: [f32; 3] = [76.33, 76.33, 54.];
+pub const PIVOTS: [Vec2; 3] = [vec2(103., 449.), vec2(275., 449.), vec2(367., 301.)];
+const LENGTH: [f32; 3] = [72.9, 72.9, 54.];
 pub const FLIP_RADIUS: f32 = 5.5;
 pub fn lift_flippers(old: [f32; 3], left: bool, right: bool) -> [f32; 3] {
     std::array::from_fn(|i| {
@@ -165,6 +174,7 @@ pub enum Hit {
     Lock,
     Sling(Vec2),
     Flip(usize),
+    Chevron(usize),
     Spinner(f32),
     SaucerReward,
     PostSave,
@@ -263,6 +273,9 @@ impl Ball {
         self.vel = Vec2::default();
         self.track(Mode::Furnace);
     }
+    pub fn accurate_launch(&self) -> bool {
+        (self.compression - [0.96, 0.55, 0.75][self.launch_lane]).abs() <= 0.09
+    }
     pub fn launch(&mut self, power: f32) {
         self.field_ticks = 0;
         self.compression = power.clamp(0., 1.);
@@ -329,7 +342,7 @@ impl Ball {
         let (nodes, ticks) = match self.mode {
             Mode::Launch => (
                 launch_nodes(self.start, self.launch_lane, self.compression),
-                (190. - 50. * self.compression) as u16,
+                (186. - 54. * self.compression * self.compression) as u16,
             ),
             Mode::Ramp => {
                 let mut path = WIRE;
@@ -484,6 +497,13 @@ impl Ball {
             let prev = self.p;
             self.p = self.p + motion * best.t.min(1.);
             // Direction-sensitive mouths; detect crossings along each clear flight segment.
+            if self.p.y < prev.y {
+                for (i, &arrow) in CHEVRONS.iter().enumerate() {
+                    if crosses(prev, self.p, arrow, CHEVRON_HALF_WIDTH, true) {
+                        hits.push(Hit::Chevron(i));
+                    }
+                }
+            }
             for (i, lane) in LANES.iter().enumerate() {
                 if crosses(prev, self.p, *lane, 16., false) {
                     hits.push(Hit::Lane(i, false));
@@ -587,7 +607,9 @@ impl Ball {
                                 .to_radians()
                                 * side;
                             // The short lever near the pivot transfers less rubber velocity.
-                            let leverage = (ratio / 0.22).min(1.);
+                            // The right return bat has a shorter dead zone for its cross-table shot.
+                            let inner = if i == 1 { 0.22 } else { 0.27 };
+                            let leverage = (ratio / inner).min(1.);
                             let speed = (160. + 1740. * ratio).min(1500.) * leverage * leverage;
                             self.vel = vec2(angle.sin(), -angle.cos()) * speed;
                             continue;

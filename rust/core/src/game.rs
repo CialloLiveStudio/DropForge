@@ -76,6 +76,8 @@ impl Default for Modules {
 }
 #[derive(Clone, Copy, Debug, Serialize, Default)]
 pub struct Metrics {
+    pub chevrons: u32,
+    pub surges: u32,
     pub earned: u32,
     pub observe: u32,
     pub spins: u32,
@@ -107,6 +109,8 @@ pub struct Game {
     pub balls: Vec<Ball>,
     pub lift: [f32; 3],
     pub lanes: [bool; 3],
+    pub spotlight: u8,
+    pub surge_age_left: u8,
     pub flashing: usize,
     pub drops: [bool; 3],
     pub lock_lit: bool,
@@ -160,6 +164,8 @@ impl Game {
             balls: vec![Ball::new(1)],
             lift: [0.; 3],
             lanes: [false; 3],
+            spotlight: 1 << (seed % 5) | 1 << ((seed % 5 + 2) % 5),
+            surge_age_left: 0,
             flashing,
             drops: [false; 3],
             lock_lit: false,
@@ -242,6 +248,7 @@ impl Game {
             return &self.events;
         }
         self.frame += 1;
+        self.surge_age_left = self.surge_age_left.saturating_sub(1);
         for f in &mut self.flash {
             *f = f.saturating_sub(1);
         }
@@ -509,6 +516,37 @@ impl Game {
     }
     fn handle(&mut self, ball: usize, h: Hit) {
         match h {
+            Hit::Chevron(i) => {
+                let lit = self.spotlight & (1 << i) != 0;
+                let b = &mut self.balls[ball];
+                b.points = b.points.saturating_add(if lit { 2 } else { 1 });
+                if lit {
+                    self.metrics.chevrons += 1;
+                    self.combo += 1;
+                    self.set_multiplier((self.multiplier + 1).min(4));
+                    let next = (i + 1 + self.rng.below(4) as usize) % 5;
+                    self.spotlight = 1 << next;
+                    if self.metrics.chevrons.is_multiple_of(2) {
+                        let second = (next + 2) % 5;
+                        let second = if second == i {
+                            (second + 1) % 5
+                        } else {
+                            second
+                        };
+                        self.spotlight |= 1 << second;
+                    }
+                    self.emit("Chevron", CHEVRONS[i], None);
+                    if self.metrics.chevrons.is_multiple_of(3) {
+                        for b in self.balls.iter_mut().filter(|b| b.mode != Mode::Deployed) {
+                            b.points = b.points.saturating_add(2);
+                        }
+                        self.metrics.surges += 1;
+                        self.surge_age_left = 60;
+                        self.battle.resonate();
+                        self.emit("Surge", CHEVRONS[i], Some(CAMP));
+                    }
+                }
+            }
             Hit::Flip(i) => {
                 self.emit("Flip", tip(i, self.lift[i]), None);
             }
@@ -520,11 +558,11 @@ impl Game {
                     self.lanes = [false; 3];
                     self.emit("Multiplier", LANES[i], Some(CAMP));
                 }
-                if launch && self.flashing == i {
+                if launch && self.flashing == i && self.balls[ball].accurate_launch() {
                     for _ in 0..2 {
                         self.unit(Kind::Elite, CAMP + 12.);
                     }
-                    self.battle.camp_hp = (self.battle.camp_hp + 8.).min(100.);
+                    self.battle.camp_hp = (self.battle.camp_hp + 12.).min(100.);
                     self.metrics.skills += 1;
                     self.emit("Skill", LANES[i], Some(CAMP + 12.));
                 } else {
@@ -715,7 +753,11 @@ impl Game {
             Kind::Elite,
             x,
             [1., 1.5, 2.2, 3.2][tier - 1]
-                * if drop == DropKind::Drain { 1. } else { 1.5 }
+                * match drop {
+                    DropKind::Drain => 1.,
+                    DropKind::Super => 1.35,
+                    DropKind::Tactical => 3.,
+                }
                 * if b.ammo == Ammo::Gold { 1.2 } else { 1. },
             &self.modules,
         );

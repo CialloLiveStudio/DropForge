@@ -52,7 +52,7 @@ impl Pilot {
             if g.power == 0. && g.balls.iter().any(|b| b.mode == Mode::Ready) {
                 // Aim at the flashing lane, with an imprecise plunger release.
                 self.casual_power =
-                    [0.93, 0.53, 0.75][g.flashing] + (self.rng.below(31) as f32 - 15.) * 0.01;
+                    [0.95, 0.54, 0.74][g.flashing] + (self.rng.below(31) as f32 - 15.) * 0.0085;
             }
             self.casual_power.clamp(0., 1.)
         } else {
@@ -269,6 +269,7 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                         }
                         Hit::SaucerReward => 35.,
                         Hit::Spinner(_) => 50.,
+                        Hit::Chevron(i) if g.spotlight & (1 << i) != 0 => 45.,
                         Hit::Meteor => 160.,
                         Hit::Lock => 90.,
                         Hit::Pop(_) => 3.,

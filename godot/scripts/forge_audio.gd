@@ -1,54 +1,49 @@
 extends Node
 
-const RATE := 22050
-const LENGTH := {"Meteor":0.34,"MeteorImpact":0.26,"Shock":0.62,"Alarm":0.32,"Plunge":0.16,"Clack":0.08,"Pop":0.19,"Ramp":0.42,"Orbit":0.38,"Barrage":0.55,"Multi":0.84,"Drain":0.38,"Skill":0.28,"Sling":0.11,"Charge":0.35,"Pulse":0.28,"Drop":0.13,"Spinner":0.09,"Kickback":0.24}
+const RATE:=22050
+const STEPS:=[0,2,4,7,9]
+const NOTES:={"Plunge":0,"Clack":2,"Pop":4,"Ramp":7,"Orbit":9,"Barrage":0,"Multi":12,
+	"Drain":-12,"Skill":12,"Sling":2,"Charge":7,"Pulse":4,"Drop":0,"Spinner":9,
+	"Kickback":2,"Alarm":-10,"Shock":-12,"Meteor":0,"MeteorImpact":-12,"Chevron":7,"Surge":12}
 var samples:Dictionary={}
 var players:Array[AudioStreamPlayer]=[]
 var voice:=0
 
-func _ready() -> void:
-	for cue in LENGTH: samples[cue]=synthesize(cue)
+func _ready()->void:
+	for cue in NOTES:samples[cue]=synthesize(cue)
 	for i in 10:
 		var player:=AudioStreamPlayer.new()
-		player.volume_db=-12
+		player.volume_db=-13
 		add_child(player)
 		players.append(player)
 
-func play_cue(cue:String,pitch:=1.0) -> void:
-	if not samples.has(cue): return
+func combo_pitch(combo:int)->float:
+	var n:=clampi(combo,0,9)
+	return pow(2,(float(STEPS[n%5])+12*(n/5))/12)
+
+func play_cue(cue:String,pitch:=1.0)->void:
 	var player:=players[voice]
 	voice=(voice+1)%players.size()
 	player.stream=samples[cue]
 	player.pitch_scale=pitch
 	player.play()
 
-func synthesize(cue:String) -> AudioStreamWAV:
-	var duration:float=LENGTH[cue]
+func synthesize(cue:String)->AudioStreamWAV:
+	var chord:=cue in ["Meteor","MeteorImpact","Shock","Chevron","Surge","Multi","Skill"]
+	var duration:=0.72 if chord else (0.10 if cue in ["Clack","Spinner"] else 0.32)
+	var hz:=220*pow(2,float(NOTES[cue])/12)
 	var data:=PackedByteArray()
-	data.resize(int(duration*RATE)*2)
-	var rng:=RandomNumberGenerator.new()
-	rng.seed=917
+	data.resize(roundi(duration*RATE)*2)
 	for i in data.size()/2:
 		var t:=float(i)/RATE
-		var u:=t/duration
-		var env:=minf(t/0.003,1.0)*pow(1.0-u,2.0)
-		var noise:=rng.randf_range(-1,1)
-		var s:=0.0
-		match cue:
-			"Meteor": s=sin(TAU*(1900*t-1950*t*t))*(0.65+0.18*sin(TAU*45*t))+0.15*noise
-			"MeteorImpact": s=0.7*sin(TAU*(125*t-180*t*t))+0.6*noise*exp(-22*t)
-			"Shock": s=sin(TAU*(100*t-58*t*t))+0.35*noise*exp(-9*t)
-			"Alarm": s=sin(TAU*86*t)*(0.6+0.4*cos(TAU*6*t))
-			"Clack","Drop": s=0.5*noise*exp(-90*t)+0.6*sin(TAU*184*t)
-			"Plunge","Sling": s=sin(TAU*(320*t-440*t*t))+0.2*noise
-			"Pop","Skill": s=0.65*sin(TAU*660*t)+0.3*sin(TAU*990*t)
-			"Spinner","Kickback","Ramp","Orbit","Charge","Pulse": s=0.65*sin(TAU*(180*t+680*t*t))+0.22*noise*sin(PI*u)
-			"Barrage": s=0.5*noise+0.6*sin(TAU*(84*t-48*t*t))
-			"Drain": s=sin(TAU*(440*t-430*t*t))
-			"Multi":
-				var hz:float=[392.,494.,587.,784.,988.,1175.][mini(5,int(u*6))]
-				s=sin(TAU*hz*t)*minf(fmod(u*6,1.0)*12,1.0)
-		data.encode_s16(i*2,int(clampf(s,-1,1)*env*16000))
+		var a:=TAU*hz*t
+		var amp:=minf(t/0.004,1)*pow(1-t/duration,2.4)
+		# Soft electric-piano fundamental, glass partials with a shorter decay.
+		var note:=0.52*sin(a+0.75*exp(-20*t)*sin(2*a))+0.16*sin(a*3.01)*exp(-14*t)
+		if chord:
+			note+=0.19*sin(1.4983*a)+0.13*sin(1.2599*a)+0.11*sin(2.006*a)*exp(-8*t)
+			note+=0.26*sin(TAU*(52*t+0.9*(1-exp(-20*t))))*exp(-11*t)
+		data.encode_s16(i*2,roundi(clampf(note*amp,-1,1)*21000))
 	var stream:=AudioStreamWAV.new()
 	stream.format=AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate=RATE

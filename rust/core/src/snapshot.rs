@@ -126,10 +126,22 @@ impl Game {
             out.extend([screen_x(p.x), screen_y(p.y), age as f32]);
         }
         for u in &self.battle.units {
-            out.extend([u.frenzy as f32, u.traits as f32, u.origin_y]);
+            out.extend([
+                u.frenzy as f32,
+                u.traits as f32,
+                u.origin_y,
+                u.hit_flash as f32,
+                u.slash as f32,
+            ]);
         }
         out.push(self.metrics.multiballs as f32);
         out.push(self.kicker_flash as f32);
+        out.extend([
+            self.spotlight as f32,
+            self.metrics.chevrons as f32,
+            self.metrics.surges as f32,
+            self.surge_age_left as f32,
+        ]);
         // HUD tail: manual_drop_ready, banner, fuses, shock, danger, clash, lanes.
         // Magnetic balls carry Mode::Magnetic in their normal packed mode slot.
         // A falling unit's DropKind and origin_y describe its entire streak.

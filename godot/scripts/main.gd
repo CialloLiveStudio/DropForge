@@ -15,8 +15,8 @@ var installed:=PackedInt32Array()
 var offers:=PackedInt32Array()
 var lane_points:=PackedVector2Array()
 var target_points:=PackedVector2Array()
-var rail:=PackedVector2Array()
-var slow_time:=0.0
+var stop_left:=0.0
+var shake_left:=0.0
 var manual:=false
 var seed_value:=19
 var space_pressed:=false
@@ -24,30 +24,30 @@ var dragging:=false
 var drag_start:=0.0
 var drag_power:=0.0
 
-var launch_arcs:Array[PackedVector2Array]=[]
-
-func rail_curve(route:Array)->PackedVector2Array:
-	var curve:=Curve2D.new()
-	var nodes:=PackedVector2Array()
-	for v in route: nodes.append(Vector2(v.x,v.y))
-	for i in nodes.size():
-		var tangent:=(nodes[mini(i+1,5)]-nodes[maxi(0,i-1)])/6.0
-		curve.add_point(nodes[i],-tangent,tangent)
-	var pixels:=PackedVector2Array()
-	for p in curve.get_baked_points():pixels.append(point({"x":p.x,"y":p.y}))
-	return pixels
-
 func _ready()->void:
-	table=JSON.parse_string(bridge.get_table_json())
-	rail=rail_curve(table.wire)
-	for route in table.launch: launch_arcs.append(rail_curve(route))
+	var geometry:=bridge.table_geometry()
+	var cursor:=0
+	for key in ["pod","saucer","lock","spinner","hinge","post","ramp"]:
+		table[key]=Vector2(geometry[cursor],geometry[cursor+1])
+		cursor+=2
+	for key in ["pops","lanes","drops","chevrons","left_sling","right_sling"]:
+		var points:=PackedVector2Array()
+		for i in (5 if key=="chevrons" else 3):
+			points.append(Vector2(geometry[cursor],geometry[cursor+1]))
+			cursor+=2
+		table[key]=points
+	table.slings=[table.left_sling,table.right_sling]
+	table.ball_radius=geometry[cursor]
+	table.pod_mouth=geometry[cursor+1]
+	table.arm=Vector2(geometry[cursor+2],geometry[cursor+3])
 	for lane in table.lanes: lane_points.append(point(lane))
 	for d in table.drops: target_points.append(point(d))
 	cabinet.name="StaticCabinetLayer"
 	play.name="DynamicPlayLayer"
 	for layer in [cabinet,play,hud]:
 		layer.host=self
-		add_child(layer)
+		$CabinetMount.add_child(layer)
+	hud.z_index=8
 	add_child(audio)
 	if OS.has_feature("web") and OS.get_cmdline_user_args().has("--showcase"):
 		manual=true
@@ -57,7 +57,9 @@ func _ready()->void:
 func restart()->void:
 	if not manual: seed_value=randi()
 	bridge.new_game(seed_value)
-	slow_time=0.0
+	stop_left=0.0
+	shake_left=0.0
+	$CabinetMount.position=Vector2.ZERO
 	play.tails.clear()
 	play.life.fill(0)
 	dragging=false
@@ -70,27 +72,32 @@ func refresh(rebuild:bool=false)->void:
 		var j:=17+int(data[11])*9+12
 		installed.clear()
 		for i in 4: installed.append(int(data[j+i*6]))
-		cabinet.queue_redraw()
+		cabinet.install(installed)
 	if int(data[1])==1: offers=bridge.options()
 	play.update_effects()
 	play.queue_redraw()
 	hud.queue_redraw()
 
 func _process(delta:float)->void:
-	if manual or int(data[1])!=0:return
+	if manual:return
+	shake_left=maxf(0,shake_left-delta)
+	var t:=0.15-shake_left
+	$CabinetMount.position=Vector2(cos(t*154),sin(t*122)) * 3.4 * pow(shake_left/0.15,2)
+	stop_left=maxf(0,stop_left-delta)
+	if int(data[1])!=0:return
 	var left:=Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
 	var right:=Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
 	var plunger:=space_pressed or Input.is_key_pressed(KEY_SPACE) or dragging
-	var dt:=delta*0.2 if slow_time>0 else delta
-	slow_time=maxf(0,slow_time-delta)
-	var cues:=bridge.step(dt,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
+	var cues:=bridge.step(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 	if cues==0:return
 	space_pressed=false
-	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact"]
-	if cues&(2<<17):slow_time=0.25
+	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge"]
+	if cues&((2<<13)|(2<<17)|(2<<18)|(2<<20)):
+		stop_left=0.032
+		shake_left=0.15
 	for i in SOUNDS.size():
-		if cues&(2<<i):audio.play_cue(SOUNDS[i])
-	refresh()
+		if cues&(2<<i):audio.play_cue(SOUNDS[i],audio.combo_pitch(int(data[15])) if i in [2,3,4,10,11,12,19] else 1.0)
+	if stop_left<=0:refresh()
 
 func has_waiting_ball()->bool:
 	for i in int(data[11]):

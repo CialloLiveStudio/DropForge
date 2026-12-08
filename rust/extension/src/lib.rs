@@ -3,8 +3,6 @@ use drop_forge_core::{
     *,
 };
 use godot::prelude::*;
-use serde::Serialize;
-use serde_json::json;
 struct DropForgeExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for DropForgeExtension {}
@@ -18,12 +16,6 @@ struct DropForgeBridge {
     manual_pending: bool,
     #[init(val=Pilot::new(Strategy::Skilled,0))]
     pilot: Pilot,
-}
-fn encode(value: impl Serialize) -> GString {
-    serde_json::to_string(&value)
-        .expect("finite simulation state")
-        .as_str()
-        .into()
 }
 // One game tick contains four 240 Hz collision steps. Carry only the fractional tick.
 fn render_ticks(accumulator: &mut f64, delta: f64) -> usize {
@@ -92,6 +84,8 @@ impl DropForgeBridge {
                     "Alarm",
                     "Shock",
                     "MeteorImpact",
+                    "Chevron",
+                    "Surge",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)
@@ -145,7 +139,8 @@ impl DropForgeBridge {
     }
     #[func]
     fn replay_step(&mut self) {
-        let input = self.pilot.input(&self.game);
+        let mut input = self.pilot.input(&self.game);
+        input.manual_drop |= std::mem::take(&mut self.manual_pending);
         self.game.step(input);
     }
     #[func]
@@ -162,15 +157,22 @@ impl DropForgeBridge {
         self.game.choose(slot as usize)
     }
     #[func]
-    fn get_table_json(&self) -> GString {
-        let launch = [1., 0.55, 0.75]
+    fn table_geometry(&self) -> PackedFloat32Array {
+        // One-time schema: seven fixtures, three bumper and three lamp centers, three targets,
+        // five mission entrances, two triangles, then radius, mouth and gate angles.
+        let mut data = Vec::with_capacity(58);
+        for p in [POD, SAUCER, LOCK, SPINNER, HINGE, POST, RAMP]
             .into_iter()
-            .enumerate()
-            .map(|(lane, power)| launch_nodes(FEED + vec2(0., 22. * power), lane, power))
-            .collect::<Vec<_>>();
-        encode(
-            json!({"mouth":WIRE_MOUTH,"wire":WIRE,"launch":launch,"arm":GATE_ARM,"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD,"ball_radius":RADIUS,"pod_mouth":POD_MOUTH,"pod_field":POD_FIELD,"post":POST,"spinner":SPINNER,"saucer":SAUCER,"hinge":HINGE}),
-        )
+            .chain(POPS)
+            .chain(LANES)
+            .chain(DROPS)
+            .chain(CHEVRONS)
+            .chain(SLINGS.into_iter().flatten())
+        {
+            data.extend([p.x, p.y]);
+        }
+        data.extend([RADIUS, POD_MOUTH, GATE_ARM[1], GATE_ARM[2]]);
+        PackedFloat32Array::from(data.as_slice())
     }
 }
 

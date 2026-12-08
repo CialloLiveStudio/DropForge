@@ -38,6 +38,16 @@ func _draw()->void:
 
 	label(809,450,"×%d"%int(s[6]),26,GOLD)
 	label(866,447,"%d HIT"%int(s[15]),13)
+	label(722,55,"%d / 3"% (int(s[CHEVRON_HITS])%3),18,GOLD)
+	label(722,77,"共鸣潮汐 ×%d"%int(s[SURGES]),10,MINT)
+	for i in 5:
+		if int(s[SPOTLIGHT])&(1<<i):
+			stamp("chevron_lit",Vector2(235,126+20*i),Vector2(12,9))
+	if s[SURGE_TIME]>0:
+		stamp("upgrade_card",Vector2(480,403),Vector2(194,23))
+		label(401,408,"共鸣潮汐  /  RESONANCE",13,GOLD)
+	elif s[-3]>0:
+		label(427,408,"营地警报",13,RED)
 	var idx:=17+int(s[11])*9+12
 	for i in 3:
 		var lit:=s[7]>0 or (int(s[idx+3])&(1<<i))!=0
@@ -56,15 +66,15 @@ func _draw()->void:
 		label(x+6,533,"FLAG  %d"%(i+1),10,PAPER if i<s[2] else STEEL)
 	var phase:=int(s[1])
 	if phase==0:return
-	box(213,154,534,205,INK)
-	line(213,154,747,154,MINT,2)
+	draw_texture(tex("upgrade_panel"),Vector2(213,154))
 	if phase==1:
 		label(229,187,"机台模块改装   /   3 选 1",22)
 		for i in host.offers.size():
 			var m:int=host.offers[i]
 			var b:=m/3
 			var r:=card_rect(i)
-			draw_rect(r,PANEL)
+			draw_texture(tex("upgrade_card"),r.position)
+			stamp("module_%02d"%m,r.position+Vector2(140,20),Vector2(25,25))
 			var x:=r.position.x+9
 			label(x,230,"[%d]  %s"%[i+1,BAYS[b]],11,COLORS[m])
 			label(x,258,NAMES[m],16)
