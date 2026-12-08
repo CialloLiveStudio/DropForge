@@ -1,5 +1,6 @@
 extends "res://scripts/forge_art.gd"
 
+var registry:=preload("res://scripts/sprite_registry.gd").new()
 var sparks:=PackedVector2Array()
 var speed:=PackedVector2Array()
 var life:=PackedByteArray()
@@ -103,7 +104,9 @@ func update_effects()->void:
 		burst+=3
 	var extra:=unit_details(s)
 	while units.size()<int(s[12]):
-		units.append(sprite("ally_cloak",Vector2.ZERO,Vector2.ONE,self))
+		var body:=Sprite2D.new()
+		add_child(body)
+		units.append(body)
 	for i in units.size():
 		var u:=units[i]
 		u.visible=i<int(s[12])
@@ -111,29 +114,16 @@ func update_effects()->void:
 		var j:=n+9*i
 		var kind:=int(s[j+2])
 		var tier:=int(s[j+5])
-		var ally:=s[j+3]>0
-		var key:="ally_cloak" if ally else "enemy_process"
-		var factor:=1.0
-		if tier>0:
-			key="hero_t%d"%tier
-			factor=1.8+0.19*maxf(0,s[extra+5*int(s[12])+7*i]-1)
-		elif ally and kind in [3,12,13]:key="ally_archer"
-		elif ally and kind in [2,11,14,17]:key="ally_guard"
-		elif kind==9:
-			key="siege_troll"
-			factor=2.35
-		elif kind==6:
-			key="enemy_elite"
-			factor=1.35
-		elif kind in [7,18]:key="enemy_archer"
-		u.texture=tex(key)
-		u.scale=Vector2.ONE*(0.54*factor)
+		var rank_bonus:=maxf(0,s[extra+5*int(s[12])+7*i]-1)*0.09
+		registry.apply(u,kind,1.0+rank_bonus)
 		u.z_index=3 if tier>0 else 2
 		var stride:=absf(sin(s[j]*0.35))*1.8 if s[j+6]==0 and s[j+8]==0 else 0.0
-		u.position=Vector2(s[j],s[j+1]-17*u.scale.y-stride)
+		u.position=Vector2(s[j],s[j+1]-stride)
 		var state:=extra+5*int(s[12])+7*i
-		if int(s[state+1])==2 and s[state+3]>0:
+		if kind in [4,6,11]:u.position.y-=3+2*sin(s[0]*0.08+i)
+		if kind==10 and s[state+3]>0:
 			u.position.y-=12*sin(PI*s[state+3]/22)
+		u.position.x+=sin(s[0]*2.2+i)*minf(2,s[extra+5*i+3])
 		u.material=flash if s[extra+5*i+3]>0 else null
 
 	# Move the caster sprite along the slash path. The simulation reserves its safe return point.
@@ -213,18 +203,29 @@ func _draw()->void:
 			var height:=clampf(pos.y-s[status+2],8,90)
 			stamp("glow_gold",pos-Vector2(0,height/2),Vector2(22,height))
 			stamp("slash_emerald",pos-Vector2(2,height/2),Vector2(12,height))
+		if s[status+4]>0 and int(s[j+2])==9:
+			stamp("slash_emerald",pos+Vector2(18,-20),Vector2(27,16))
 		if s[status+4]>0:
 			stamp("slash_emerald" if ally else "slash_crimson",pos+Vector2(12 if ally else -12,-10),Vector2(22,16))
 		if not tier and s[j+4]<0.65:
-			var size:=units[i].scale.x
+			var size:=registry.heights[int(s[j+2])]/40.
 			var bar:=pos-Vector2(11*size,42*size+2)
 			box(bar.x,bar.y,22*size,1.5,INK)
 			box(bar.x,bar.y,22*size*clampf(s[j+4],0,1),1.5,STEEL if ally else Color("#a37976"))
 		j+=9
 	for i in int(s[13]):
 		var t:=1-s[j+2]/12
-		draw_set_transform(Vector2(lerpf(s[j],s[j+1],t),477-28*sin(PI*t)),0 if s[j]<s[j+1] else PI,Vector2.ONE)
-		stamp("arrow",Vector2.ZERO,Vector2(20,5),MINT if s[j+3]>0 else RED)
+		var style:=int(s[j+3])
+		var start:=Vector2(s[j],477)
+		var end:=Vector2(s[j+1],477)
+		if style in [7,8]:
+			stamp("rift",(start+end)/2,Vector2(maxf(2,start.distance_to(end)),3 if style==7 else 1.8),MINT)
+		else:
+			var arc:=42 if style in [5,13,18] else 5
+			draw_set_transform(start.lerp(end,t)-Vector2(0,arc*sin(PI*t)),0 if start.x<end.x else PI,Vector2.ONE)
+			var key:="ball_t2" if style in [4,11] else "ball_t1" if style in [5,13,18] else "arrow"
+			stamp(key,Vector2.ZERO,Vector2(18,5) if key=="arrow" else Vector2(8,8),MINT if style<14 else RED)
+			draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 		j+=4
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	for i in int(s[14]):

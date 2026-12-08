@@ -4,6 +4,7 @@ use Kind::*;
 use serde::Serialize;
 
 pub const CAMP: f32 = 225.;
+pub const BASE_MELEE_CONTACT_X: f32 = CAMP + 8.;
 pub const OUTPOST: f32 = 780.;
 pub const CRATES: [f32; 2] = [453., 605.];
 pub const GROUND: f32 = 494.;
@@ -29,6 +30,12 @@ pub enum Kind {
     Runner,
     Warden,
     Hexer,
+    HeroSniper,
+    HeroBerserker,
+    HeroDemolisher,
+    HeroFrost,
+    HeroPaladin,
+    HeroAlchemist,
 }
 #[derive(Clone, Copy)]
 struct Stats {
@@ -43,9 +50,11 @@ impl Kind {
     fn stats(self) -> Stats {
         let (hp, atk, speed, range, period, armor) = match self {
             Slime | Runner | Raider | Vanguard => (16., 3.2, 52., 16., 43, 0.),
-            Elite => (36., 7., 62., 18., 38, 0.1),
+            Elite | HeroSniper | HeroBerserker | HeroDemolisher | HeroFrost | HeroPaladin
+            | HeroAlchemist => (36., 7., 62., 18., 38, 0.1),
             Golem | Paladin | Warden | Knight => (156., 21., 42., 22., 51, 0.53),
-            Mage | Bombardier | Ranger => (42., 19., 51., 135., 44, 0.),
+            Ranger => (40., 11., 51., 195., 27, 0.),
+            Mage | Bombardier => (42., 19., 51., 135., 44, 0.),
             Sapper => (20., 38., 108., 18., 1, 0.),
             Goblin => (32., 6., 49., 15., 49, 0.),
             Guard => (88., 12., 32., 21., 54, 0.70),
@@ -131,13 +140,84 @@ pub struct Unit {
     volley: u8,
     venom: u8,
 }
+// The discriminants are the flat snapshot IDs, in sprite manifest order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Archetype {
+    Shield,
+    Lancer,
+    Striker,
+    PrismArcher,
+    FrostMage,
+    Mortar,
+    Cleric,
+    Storm,
+    Sniper,
+    DualBlade,
+    Demolisher,
+    FrostHero,
+    TowerKnight,
+    Alchemist,
+    Grunt,
+    ArmoredGuard,
+    BowEnemy,
+    AxeEnemy,
+    SiegeTroll,
+}
+
 impl Unit {
+    pub fn archetype(&self) -> Archetype {
+        use Archetype::*;
+        if self.star > 0 && self.kind == Elite {
+            return match self.ultimate {
+                Ultimate::Beam => Sniper,
+                Ultimate::Jaunt => DualBlade,
+                Ultimate::Slam => Demolisher,
+                Ultimate::Frost => FrostHero,
+                Ultimate::Dome => TowerKnight,
+                Ultimate::Venom => Alchemist,
+            };
+        }
+        match self.kind {
+            HeroSniper => Sniper,
+            HeroBerserker => DualBlade,
+            HeroDemolisher => Demolisher,
+            HeroFrost => FrostHero,
+            HeroPaladin => TowerKnight,
+            HeroAlchemist => Alchemist,
+            Knight | Warden | Golem => Shield,
+            Runner => Lancer,
+            Vanguard | Elite | Slime | Sapper => Striker,
+            Ranger => PrismArcher,
+            Mage => FrostMage,
+            Bombardier => Mortar,
+            Paladin => Cleric,
+            Raider => Storm,
+            Goblin => Grunt,
+            Guard => ArmoredGuard,
+            Archer | Hexer => BowEnemy,
+            Berserker => AxeEnemy,
+            Troll => SiegeTroll,
+        }
+    }
     // Combat roles are independent of hero quality and inherited aura buffs.
     fn formation(&self) -> (f32, f32) {
+        if self.star > 0 {
+            return [
+                (276., 220.),
+                (435., 40.),
+                (461., 34.),
+                (352., 130.),
+                (475., 25.),
+                (322., 155.),
+            ][self.ultimate as usize];
+        }
         match self.kind {
+            Bombardier => (282., 213.),
+            Paladin | Raider => (348., 125.),
             Archer | Ranger => (290., 195.),
             Mage | Hexer => (355., 115.),
-            Guard | Troll | Knight | Golem | Paladin | Warden => (464., 25.),
+            Guard | Troll | Knight | Golem | Warden => (464., 25.),
             Elite if self.traits & 16 != 0 => (290., 195.),
             Elite if self.traits & (2 | 256) != 0 => (464., 25.),
             Elite if self.traits & (4 | 32 | 64) != 0 => (355., 115.),
@@ -152,6 +232,7 @@ pub struct Shot {
     pub ally: bool,
     pub ticks: u8,
     pub fan: u8,
+    pub style: u8,
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Burst {
@@ -383,7 +464,8 @@ impl Battle {
             }
             if wave <= 4 {
                 let enemy = self.units.last_mut().unwrap();
-                enemy.max_hp *= 0.64;
+                enemy.atk *= 1.8;
+                enemy.max_hp *= 1.65;
                 enemy.hp = enemy.max_hp;
             }
             self.spawned += 1;
@@ -467,16 +549,33 @@ impl Battle {
                     u.siege_windup += 1;
                     if u.siege_windup == 150 {
                         u.siege_windup = 0;
+                        let Some(target) = self
+                            .units
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, t)| t.ally && t.hp > 0. && t.fall == 0)
+                            .max_by(|(_, a), (_, b)| a.x.total_cmp(&b.x))
+                            .map(|(j, _)| j)
+                        else {
+                            self.act(i);
+                            continue;
+                        };
+                        let target_x = self.units[target].x;
+                        // Stones break up clustered formations at the defender's impact point.
+                        for defender in &mut self.units {
+                            if defender.ally && (defender.x - target_x).abs() < 72. {
+                                defender.hp -= 140.0;
+                                defender.hit_flash = 4;
+                            }
+                        }
                         self.shots.push(Shot {
-                            from: u.x,
-                            to: CAMP,
+                            from: self.units[i].x,
+                            to: target_x,
                             ally: false,
                             ticks: 12,
                             fan: 1,
+                            style: 18,
                         });
-                        if self.invulnerable == 0 {
-                            self.camp_hp = (self.camp_hp - 7.5).max(0.);
-                        }
                     }
                 }
                 self.act(i);
@@ -576,23 +675,48 @@ impl Battle {
             })
             .sum::<f32>()
             .clamp(-1., 1.);
-        let target = self
+        let mut target = self
             .units
             .iter()
             .enumerate()
             .filter(|(_, t)| {
                 t.ally != u.ally
-                    && !self
-                        .zones
-                        .iter()
-                        .any(|z| z.kind == Ultimate::Jaunt && z.owner == t.id)
                     && t.hp > 0.
                     && t.fall == 0
-                    && (u.ally || t.x <= u.x + 22.)
+                    && (u.ally || t.x <= u.x + 22. || t.formation().1 <= 80.)
                     && (!rally || (t.x - u.x).abs() <= reach + 22.)
             })
             .min_by(|(_, a), (_, b)| (a.x - u.x).abs().total_cmp(&(b.x - u.x).abs()))
             .map(|(j, _)| j);
+        use Archetype::*;
+        let role = u.archetype();
+        if role == Mortar && target.is_some() {
+            target = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !t.ally && t.hp > 0. && (t.x - u.x).abs() <= reach)
+                .max_by(|(_, a), (_, b)| a.x.total_cmp(&b.x))
+                .map(|(j, _)| j)
+                .or(target);
+        }
+        if role == Cleric
+            && u.cooldown == 0
+            && let Some(j) = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    t.ally && t.hp > 0. && t.hp < t.max_hp && (t.x - u.x).abs() <= reach
+                })
+                .max_by(|(_, a), (_, b)| a.x.total_cmp(&b.x))
+                .map(|(j, _)| j)
+        {
+            let power = u.atk * 0.6;
+            self.units[i].cooldown = u.period;
+            self.units[j].hp = (self.units[j].hp + power).min(self.units[j].max_hp);
+            return;
+        }
         let x = u.x;
         let k = u.kind;
         let ally = u.ally;
@@ -698,6 +822,16 @@ impl Battle {
                 })
             .round() as u16,
         );
+        if !ally && target.is_none() {
+            let damage = if u.siege {
+                power * u.hp / u.max_hp
+            } else {
+                power
+            };
+            self.units[i].cooldown = period;
+            self.apply_base_damage(i, damage);
+            return;
+        }
         if affix & 64 != 0 {
             self.units[i].hp = (self.units[i].hp + strength).min(self.units[i].max_hp);
         }
@@ -709,13 +843,14 @@ impl Battle {
         if range <= 80. {
             self.units[i].slash = 6;
         }
-        if range > 80. {
+        if range > 80. && target.is_some() {
             self.shots.push(Shot {
                 from: x,
                 to: dest,
                 ally,
                 ticks: 12,
                 fan: volley,
+                style: role as u8,
             });
         }
         if k == Sapper {
@@ -723,13 +858,32 @@ impl Battle {
             self.units[i].hp = 0.;
         }
         if let Some(j) = target {
+            if role == Mortar || role == Alchemist || role == Demolisher {
+                let radius = if role == Demolisher { 34. } else { 46. };
+                self.blast(dest, radius, power * 0.55, 0);
+                for t in self
+                    .units
+                    .iter_mut()
+                    .filter(|t| !t.ally && t.hp > 0. && (t.x - dest).abs() <= radius)
+                {
+                    match role {
+                        Alchemist => t.poison.push(150),
+                        Demolisher => t.x = (t.x + 7.).min(OUTPOST),
+                        _ => {}
+                    }
+                }
+            }
+            if role == TowerKnight {
+                self.units[i].shield = 25;
+            }
+
             let mut hit = |t: &mut Unit| {
                 let armor = if affix & 16 != 0 || k == Ranger {
                     0.
                 } else {
                     t.kind.stats().armor * t.quality
                 };
-                if affix & 32 != 0 {
+                if affix & 32 != 0 || matches!(role, FrostMage | FrostHero) {
                     t.chill = 90;
                 }
                 t.hit_flash = 3;
@@ -758,15 +912,53 @@ impl Battle {
                     t.x = (t.x + (dest - x).signum() * 1.8).clamp(CAMP, OUTPOST);
                 }
                 t.poison.extend(std::iter::repeat_n(180, venom as usize));
+
                 if k == Troll {
                     t.x = (t.x - if t.kind == Knight { 5. } else { 28. }).max(CAMP);
                 }
             };
-            if volley > 1 {
+            if matches!(role, Lancer | Storm | Sniper) {
+                hit(&mut self.units[j]);
+                let mut seen = [j; 3];
+                let mut last = dest;
+                for bounce in 1..if role == Storm { 3 } else { 2 } {
+                    let Some((n, next)) = self
+                        .units
+                        .iter()
+                        .enumerate()
+                        .filter(|(n, t)| {
+                            !seen[..bounce].contains(n)
+                                && !t.ally
+                                && t.hp > 0.
+                                && t.fall == 0
+                                && (t.x - last).abs() <= if role == Lancer { 40. } else { 100. }
+                        })
+                        .min_by(|(_, a), (_, b)| (a.x - last).abs().total_cmp(&(b.x - last).abs()))
+                        .map(|(n, t)| (n, t.x))
+                    else {
+                        break;
+                    };
+                    seen[bounce] = n;
+                    if role != Lancer {
+                        self.shots.push(Shot {
+                            from: last,
+                            to: next,
+                            ally: true,
+                            ticks: 12,
+                            fan: 1,
+                            style: role as u8,
+                        });
+                    }
+                    last = next;
+                    hit(&mut self.units[n]);
+                }
+            } else if volley > 1 {
                 hit(&mut self.units[j]);
                 let mut extra = volley - 1;
                 for n in 0..self.units.len() {
                     if extra > 0
+                        && self.units[n].hp > 0.
+                        && self.units[n].fall == 0
                         && n != j
                         && self.units[n].ally != ally
                         && (self.units[n].x - dest).abs() < 100.
@@ -780,20 +972,32 @@ impl Battle {
                 }
             } else if k != Sapper {
                 hit(&mut self.units[j]);
+                if role == DualBlade {
+                    hit(&mut self.units[j]);
+                }
             }
-        } else if !ally && self.invulnerable == 0 {
-            self.camp_hp = (self.camp_hp
-                - power
-                    * if self.units[i].siege {
-                        self.units[i].hp / self.units[i].max_hp
-                    } else {
-                        1.
-                    })
-            .max(0.);
-            if self.units[i].siege {
-                self.units[i].hp = 0.;
-                self.units[i].cabinet_kill = true;
-            }
+        }
+    }
+
+    fn apply_base_damage(&mut self, i: usize, amount: f32) {
+        let attacker = &self.units[i];
+        if attacker.ally
+            || attacker.hp <= 0.
+            || attacker.frozen > 0
+            || attacker.stun > 0
+            || attacker.x > BASE_MELEE_CONTACT_X
+            || self.invulnerable > 0
+            || self
+                .units
+                .iter()
+                .any(|t| t.ally && t.hp > 0. && t.fall == 0 && t.formation().1 <= 80.)
+        {
+            return;
+        }
+        self.camp_hp = (self.camp_hp - amount).max(0.);
+        if attacker.siege {
+            self.units[i].hp = 0.;
+            self.units[i].cabinet_kill = true;
         }
     }
 }

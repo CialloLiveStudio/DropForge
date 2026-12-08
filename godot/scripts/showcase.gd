@@ -1,12 +1,12 @@
 extends SceneTree
 
 const MAIN=preload("res://scenes/main.tscn")
-const OUTPUT:="res://../target/showcase_v08"
+const OUTPUT:="res://../target/showcase_v09"
 const FILES:=[
-	"01_new_ball_ready_alert.png",
-	"02_ult_beam_and_jaunt_slash.png",
-	"03_ult_freeze_dome_shatter.png",
-	"04_starup_ascension_flag5.png",
+	"01_cradle_and_anti_sdtm.png",
+	"02_six_heroes_and_eight_units.png",
+	"03_shader_vfx_ultimates.png",
+	"04_boss_frontline_lock.png",
 ]
 
 func _initialize()->void:
@@ -31,9 +31,14 @@ static func replay(game:Node)->void:
 	if not OS.has_feature("web") and DirAccess.make_dir_recursive_absolute(dir)!=OK:
 		tree.quit(1)
 		return
+	var gallery:=preload("res://scripts/showcase_gallery.gd").new()
+	gallery.host=game
+	game.add_child(gallery)
+	gallery.z_index=12
 	for index in FILES.size():
-		game.bridge.showcase_scene(index)
+		game.bridge.showcase_scene(index+4)
 		game.refresh(true)
+		gallery.present(index)
 		if not await capture(tree,dir,index,int(game.data[0])):
 			tree.quit(1)
 			return

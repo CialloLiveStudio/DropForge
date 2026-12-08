@@ -1,0 +1,156 @@
+[
+  {
+    "id": "unit_shield",
+    "logical_height": 25,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_lancer",
+    "logical_height": 24,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_striker",
+    "logical_height": 22,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_archer",
+    "logical_height": 23,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_frost_mage",
+    "logical_height": 26,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_mortar",
+    "logical_height": 19,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_cleric",
+    "logical_height": 24,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "unit_storm",
+    "logical_height": 26,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "hero_sniper",
+    "logical_height": 38,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "hero_berserker",
+    "logical_height": 36,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "hero_demolisher",
+    "logical_height": 41,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "hero_frost",
+    "logical_height": 40,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "hero_paladin",
+    "logical_height": 45,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "hero_alchemist",
+    "logical_height": 37,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "enemy_process",
+    "hd_id": "enemy_grunt",
+    "logical_height": 22,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "enemy_elite",
+    "logical_height": 29,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "enemy_archer",
+    "logical_height": 23,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "enemy_berserker",
+    "logical_height": 25,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  },
+  {
+    "id": "siege_troll",
+    "hd_id": "enemy_boss",
+    "logical_height": 50,
+    "anchor": [
+      0.5,
+      1.0
+    ]
+  }
+]

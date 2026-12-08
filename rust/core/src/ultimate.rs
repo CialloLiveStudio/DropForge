@@ -12,6 +12,17 @@ pub enum Ultimate {
     Venom,
 }
 impl Ultimate {
+    pub fn hero_kind(self) -> Kind {
+        use Kind::*;
+        match self {
+            Self::Beam => HeroSniper,
+            Self::Jaunt => HeroBerserker,
+            Self::Slam => HeroDemolisher,
+            Self::Frost => HeroFrost,
+            Self::Dome => HeroPaladin,
+            Self::Venom => HeroAlchemist,
+        }
+    }
     pub fn primary(ball: &Ball) -> Self {
         use Ultimate::*;
         const MAP: [Ultimate; 10] = [

@@ -62,14 +62,22 @@ pub const WALLS: &[(Vec2, Vec2)] = &[
     (vec2(392., 76.), vec2(405., 105.)),
     (vec2(405., 105.), vec2(405., 124.)),
     (vec2(370., 135.), vec2(370., 510.)),
-    (vec2(53., 423.), vec2(103., 449.)),
-    (vec2(330., 423.), vec2(275., 449.)),
+];
+pub const INLANE_GUIDES: &[(Vec2, Vec2)] = &[
+    (vec2(36., 414.), vec2(103., 449.)),
+    (vec2(352., 410.), vec2(275., 449.)),
+];
+pub const SPLITTER: &[(Vec2, Vec2)] = &[
+    (vec2(189., 400.), vec2(201., 412.)),
+    (vec2(201., 412.), vec2(191., 419.)),
+    (vec2(191., 419.), vec2(179., 412.)),
+    (vec2(179., 412.), vec2(189., 400.)),
 ];
 pub const SLINGS: [[Vec2; 3]; 2] = [
-    [vec2(50., 346.), vec2(62., 390.), vec2(93., 406.)],
-    [vec2(338., 346.), vec2(325., 390.), vec2(292., 406.)],
+    [vec2(50., 346.), vec2(62., 390.), vec2(92., 405.)],
+    [vec2(338., 346.), vec2(325., 390.), vec2(293., 405.)],
 ];
-pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(193., 217.)];
+pub const POPS: [Vec2; 3] = [vec2(147., 170.), vec2(239., 170.), vec2(190., 219.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
 pub const DROPS: [Vec2; 3] = [vec2(174., 270.), vec2(193., 275.), vec2(212., 270.)];
 pub const SPINNER: Vec2 = vec2(44., 254.);
@@ -193,6 +201,8 @@ pub struct Input {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Ball {
+    pub return_contact: bool,
+    struck_by_flipper: bool,
     pub id: u32,
     pub points: u16,
     pub traits: u16,
@@ -221,6 +231,8 @@ impl Ball {
     pub fn new(id: u32) -> Self {
         Self {
             id,
+            return_contact: false,
+            struck_by_flipper: false,
             hardware: [0; 4],
             points: 0,
             traits: 0,
@@ -259,8 +271,7 @@ impl Ball {
         across >= 0. && self.p.y >= left.y + across * (right.y - left.y)
     }
     pub fn manual_ready(&self) -> bool {
-        self.tier() >= 2
-            && self.field_ticks > 96
+        self.field_ticks > 96
             && !self.in_plunger_lane()
             && matches!(
                 self.mode,
@@ -452,8 +463,14 @@ impl Ball {
             if self.post {
                 best.segment(self.p, motion, POST, POST, RADIUS + 8., Surface::Post);
             }
-            for &(a, b) in WALLS {
-                best.segment(self.p, motion, a, b, RADIUS + 1.5, Surface::Wall);
+            for (segments, surface) in [
+                (WALLS, Surface::Wall),
+                (INLANE_GUIDES, Surface::Guide),
+                (SPLITTER, Surface::Wall),
+            ] {
+                for &(a, b) in segments {
+                    best.segment(self.p, motion, a, b, RADIUS + 1.5, surface);
+                }
             }
             for mut tri in SLINGS {
                 tri[1].y -= [0., 6., 12.][self.hardware[3] as usize];
@@ -511,19 +528,17 @@ impl Ball {
                     hits.push(Hit::Lane(i, false));
                 }
             }
-            if self.tier() >= 2 {
-                let offset = distance_to_segment(POD, prev, self.p);
-                if (prev - POD).len() <= POD_MOUTH {
-                    hits.push(Hit::Meteor);
-                    break;
-                }
-                if offset.len() <= POD_MOUTH + POD_FIELD {
-                    self.p = POD - offset;
-                    self.track(Mode::Magnetic);
-                    // A captured prism ball completes its trip even if its shadow expires.
-                    self.shadow = 0;
-                    break;
-                }
+            let offset = distance_to_segment(POD, prev, self.p);
+            if offset.len() <= POD_MOUTH && (self.tier() >= 2 || self.struck_by_flipper) {
+                hits.push(Hit::Meteor);
+                break;
+            }
+            if self.tier() >= 2 && offset.len() <= POD_MOUTH + POD_FIELD {
+                self.p = POD - offset;
+                self.track(Mode::Magnetic);
+                // A captured prism ball completes its trip even if its shadow expires.
+                self.shadow = 0;
+                break;
             }
             if distance_to_segment(SAUCER, prev, self.p).len() < 13. {
                 self.p = SAUCER;
@@ -579,6 +594,7 @@ impl Ball {
             let mut restitution = 0.63;
             match best.surface {
                 Surface::Flip(i) => {
+                    self.return_contact |= i < 2;
                     let omega = (new[i] - old[i]) * (if i == 0 { -1.02 } else { 1.02 }) / DT;
                     surface_v = (self.p - best.normal * RADIUS - PIVOTS[i]).perp() * omega;
                     // The rubber near a fully raised pivot beds a slow ball into the cradle.
@@ -590,10 +606,18 @@ impl Ball {
                         && self.vel.len() < 96.
                     {
                         self.vel = Vec2::default();
+                        self.slow = 0;
                         break;
                     }
-                    restitution = if omega.abs() < 0.1 { 0.14 } else { 0.83 };
+                    if old[i] == 1. && new[i] == 1. {
+                        let tangent = best.normal.perp();
+                        self.vel = self.vel - tangent * (self.vel.dot(tangent) * 0.72);
+                        restitution = 0.18;
+                    } else {
+                        restitution = if omega.abs() < 0.1 { 0.14 } else { 0.83 };
+                    }
                     if new[i] > old[i] && surface_v.len() > 85. {
+                        self.struck_by_flipper = true;
                         hits.push(Hit::Flip(i));
                         if best.normal.y < -0.4 {
                             let radius =
@@ -650,6 +674,7 @@ impl Ball {
                     }
                     break;
                 }
+                Surface::Guide => self.return_contact = true,
                 Surface::Diverter | Surface::Wall => {}
             }
             let inward = (self.vel - surface_v).dot(best.normal).min(0.);
@@ -705,6 +730,7 @@ pub fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
 }
 #[derive(Clone, Copy)]
 enum Surface {
+    Guide,
     Post,
     Diverter,
     Wall,

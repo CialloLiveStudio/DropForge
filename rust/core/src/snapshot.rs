@@ -77,7 +77,7 @@ impl Game {
                     u.x
                 },
                 y,
-                u.kind as usize as f32,
+                u.archetype() as u8 as f32,
                 u.ally as u8 as f32,
                 u.hp / u.max_hp,
                 u.tier as f32,
@@ -87,7 +87,7 @@ impl Game {
             ]);
         }
         for s in &self.battle.shots {
-            out.extend([s.from, s.to, s.ticks as f32, s.ally as u8 as f32]);
+            out.extend([s.from, s.to, s.ticks as f32, s.style as f32]);
         }
         for b in &self.battle.bursts {
             out.extend([b.x, b.radius, b.ticks as f32]);

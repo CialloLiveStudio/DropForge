@@ -10,14 +10,14 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "dist/web"
-OUTPUT = ROOT / "target/showcase_v08"
+OUTPUT = ROOT / "target/showcase_v09"
 
 
 FILES = {
-    "01_new_ball_ready_alert.png",
-    "02_ult_beam_and_jaunt_slash.png",
-    "03_ult_freeze_dome_shatter.png",
-    "04_starup_ascension_flag5.png",
+    "01_cradle_and_anti_sdtm.png",
+    "02_six_heroes_and_eight_units.png",
+    "03_shader_vfx_ultimates.png",
+    "04_boss_frontline_lock.png",
 }
 
 

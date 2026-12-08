@@ -13,7 +13,7 @@ fn main() {
         (Strategy::NoFlipper, "No-Flipper"),
         (Strategy::BlindSpam, "Blind-Spam"),
         (Strategy::CasualHuman, "Casual-Human"),
-        (Strategy::Skilled, "Skilled-Pinball-V8"),
+        (Strategy::Skilled, "Skilled-Pinball-V9"),
     ] {
         let workers = (std::thread::available_parallelism().map_or(1, |n| n.get()) as u32)
             .min(count)
@@ -45,7 +45,7 @@ fn main() {
         );
         let pass = match strategy {
             Strategy::NoFlipper => wins == 0.,
-            Strategy::BlindSpam => wins <= 30.,
+            Strategy::BlindSpam => wins <= 25.,
             Strategy::CasualHuman => (70. ..=85.).contains(&wins) && (40. ..=78.).contains(&hp),
             Strategy::Skilled => wins >= 95. && (75. ..=98.).contains(&hp),
         };

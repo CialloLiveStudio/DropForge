@@ -209,3 +209,48 @@ fn elevated_wireform_bypasses_lower_hardware_and_delivers_to_left_inlane() {
         assert!((b.p - vec2(98., 433.)).len() < 0.01 && b.vel.y > 0.);
     }
 }
+
+#[test]
+fn test_return_balls_feed_flippers_not_sdtm() {
+    let mut fed = 0;
+    for i in 0..24 {
+        let mut ball = Ball::new(i);
+        ball.free(vec2(54. + i as f32 * 12., 145.), Vec2::default());
+        let mut hits = Vec::new();
+        for _ in 0..240 * 24 {
+            hits.clear();
+            ball.step([0.; 3], [0.; 3], false, [false; 3], 0, &mut hits);
+            if ball.return_contact {
+                fed += 1;
+                break;
+            }
+            if ball.p.y > 505. {
+                break;
+            }
+        }
+    }
+    println!("{fed}/24 returns");
+    assert!(fed >= 17);
+}
+
+#[test]
+fn test_flipper_cradle_trap() {
+    for (i, &pivot) in PIVOTS[..2].iter().enumerate() {
+        let side = if i == 0 { 1. } else { -1. };
+        let mut b = Ball::new(1);
+        b.free(pivot + vec2(-39. * side, -32.), vec2(132. * side, 70.));
+        let mut held = 0;
+        for _ in 0..360 {
+            b.step([1.; 3], [1.; 3], false, [false; 3], 0, &mut Vec::new());
+            if (b.p - pivot).len() < 27. && b.vel.len() < 12. {
+                held += 1;
+            } else {
+                held = 0;
+            }
+            if held >= 84 {
+                break;
+            }
+        }
+        assert!(held >= 84, "side {i} {:?}", b.p);
+    }
+}

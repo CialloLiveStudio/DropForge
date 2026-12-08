@@ -79,7 +79,7 @@ func refresh(rebuild:bool=false)->void:
 	play.update_effects()
 	play.queue_redraw()
 	hud.queue_redraw()
-	combat_fx.queue_redraw()
+	combat_fx.sync()
 
 func _process(delta:float)->void:
 	if manual:return

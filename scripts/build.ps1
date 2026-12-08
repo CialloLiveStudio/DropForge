@@ -21,7 +21,8 @@ try {
     # Isolate asset import from native extension teardown in the headless editor.
     Invoke-Checked $console @("--headless", "--path", $project, "--recovery-mode", "--import")
     Invoke-Checked $console @("--headless", "--path", $project, "--check-only", "--script", "res://scripts/main.gd")
-    Invoke-Checked $console @("--headless", "--path", $project, "--quit-after", "10")
+    # Allow the opening BallReady cue to finish before checking native teardown.
+    Invoke-Checked $console @("--headless", "--path", $project, "--max-fps", "60", "--quit-after", "120")
     if (!$SkipShowcase -and !$Web) {
         Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "960x540", "--fixed-fps", "60", "--script", "res://scripts/showcase.gd")
     }

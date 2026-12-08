@@ -434,6 +434,10 @@ impl Game {
     /// Fixed exhibit inputs run through the same landing and ultimate systems as play.
     pub fn showcase_scene(&mut self, scene: u8) {
         *self = Self::new(19);
+        if scene >= 4 {
+            self.showcase_v09(scene - 4);
+            return;
+        }
         if scene == 0 {
             for _ in 0..15 {
                 self.step(Input::default());
@@ -502,6 +506,110 @@ impl Game {
             29
         } {
             self.step(Input::default());
+        }
+    }
+
+    fn showcase_v09(&mut self, index: u8) {
+        self.battle.reserve_showcase_roster(self.battle.quota);
+        if index == 0 {
+            self.battle = Battle::new(1, 100.);
+            self.plunger_ball_ready = false;
+            self.balls[0].free(PIVOTS[0] + vec2(-39., -32.), vec2(132., 70.));
+            self.lift[0] = 1.;
+            for _ in 0..75 {
+                self.step(Input {
+                    left: true,
+                    ..Input::default()
+                });
+            }
+            let mut descending = self.fresh();
+            descending.free(vec2(192., 382.), vec2(0., 110.));
+            self.balls.push(descending);
+            for (kind, x) in [
+                (Kind::Ranger, 327.),
+                (Kind::Knight, 430.),
+                (Kind::Goblin, 566.),
+                (Kind::Archer, 660.),
+            ] {
+                self.battle.spawn(kind, x, 12., &self.modules);
+            }
+            return;
+        }
+        self.balls.clear();
+        self.reload = 180;
+        self.plunger_ball_ready = false;
+        if index == 3 {
+            self.wave = 5;
+            self.battle = Battle::new(5, 100.);
+            self.battle.reserve_showcase_roster(self.battle.quota);
+            self.battle.spawn(Kind::Troll, OUTPOST, 152., &self.modules);
+            for (kind, x) in [
+                (Kind::Knight, 522.),
+                (Kind::Vanguard, 488.),
+                (Kind::Ranger, 360.),
+                (Kind::Paladin, 400.),
+            ] {
+                self.battle.spawn(kind, x, 12., &self.modules);
+            }
+            let mut ball = Ball::new(9);
+            ball.traits = 1;
+            ball.points = 9;
+            self.hero(&ball, 490., DropKind::Tactical);
+            let hero = self.battle.units.last_mut().unwrap();
+            hero.fall = 0;
+            for frame in 0..156 {
+                if frame == 120 {
+                    self.battle.units.last_mut().unwrap().energy = 100.;
+                }
+                self.battle.step(5, &mut self.rng);
+            }
+            // Keep the boss artwork visible during the captured slash.
+            if let Some(boss) = self.battle.units.iter_mut().find(|u| u.kind == Kind::Troll) {
+                boss.hit_flash = 0;
+            }
+            self.frame = 156;
+            return;
+        }
+        for (i, kind) in [
+            Kind::Knight,
+            Kind::Runner,
+            Kind::Vanguard,
+            Kind::Ranger,
+            Kind::Mage,
+            Kind::Bombardier,
+            Kind::Paladin,
+            Kind::Raider,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.battle
+                .spawn(kind, 240. + 34. * i as f32, 12., &self.modules);
+        }
+        for (i, affix) in [16, 1, 8, 32, 64, 4].into_iter().enumerate() {
+            let mut ball = Ball::new(32 + i as u32);
+            ball.points = 18;
+            ball.traits = affix;
+            // The roster exhibit includes every class, independently of the four-seat combat cap.
+            self.battle.spawn(
+                crate::Ultimate::primary(&ball).hero_kind(),
+                250. + 82. * i as f32,
+                6.,
+                &self.modules,
+            );
+            let h = self.battle.units.last_mut().unwrap();
+            h.star = 3;
+            h.tier = 4;
+            h.ultimate = crate::Ultimate::primary(&ball);
+            h.energy = if index == 2 { 100. } else { 50. };
+            h.traits = affix;
+        }
+        if index == 2 {
+            self.battle.spawn(Kind::Guard, 690., 500., &self.modules);
+            for _ in 0..30 {
+                self.battle.step(3, &mut self.rng);
+            }
+            self.frame = 30;
         }
     }
 
@@ -773,6 +881,7 @@ impl Game {
                     ally: true,
                     ticks: 12,
                     fan: 1,
+                    style: 5,
                 });
                 self.battle.blast(x, 65., 24., 0);
             }
@@ -829,8 +938,9 @@ impl Game {
     }
     fn hero(&mut self, b: &Ball, x: f32, drop: DropKind) {
         let tier = b.tier();
+        let class = crate::Ultimate::primary(b);
         self.battle.spawn(
-            Kind::Elite,
+            class.hero_kind(),
             x,
             [1., 1.5, 2.2, 3.2][tier - 1]
                 * match drop {
@@ -846,7 +956,12 @@ impl Game {
             u.quality = 1.2;
         }
         u.star = 1;
-        u.ultimate = crate::Ultimate::primary(b);
+        u.ultimate = class;
+        let class = class as usize;
+        u.period = [77, 27, 84, 58, 72, 70][class];
+        u.max_hp *= [0.9, 1.0, 1.45, 0.9, 1.75, 1.0][class];
+        u.hp = u.max_hp;
+        u.atk *= [1.25, 0.40, 1.15, 1., 1., 0.95][class];
         u.tier = tier as u8;
         u.traits = b.traits;
         u.fall = 30;
@@ -891,7 +1006,14 @@ impl Game {
         } else {
             self.battle.frontline().min(600.)
         };
-        self.hero(&b, x, DropKind::Drain);
+        if b.tier() == 1 {
+            if let Some(recruit) = self.unit(Kind::Vanguard, x) {
+                recruit.fall = 30;
+                recruit.origin_y = 374.;
+            }
+        } else {
+            self.hero(&b, x, DropKind::Drain);
+        }
         self.metrics.drains += 1;
         self.set_multiplier(1);
         self.combo = 0;

@@ -1,4 +1,4 @@
-"""Bake the DropForge cabinet at double resolution using only Pillow and core geometry."""
+"""Bake DropForge cabinet art and seamless VFX masks with Pillow, NumPy and core geometry."""
 from math import atan2, cos, exp, hypot, pi, sin
 from pathlib import Path
 import random
@@ -138,7 +138,7 @@ def playfield():
             p.line(route,"#071719",4)
             p.line(route,"#5B5742",0.8)
             p.oval(x+d*18,y-10,1.4,1.4,BRASS)
-    walls=vertices("WALLS")
+    walls=vertices("WALLS")+vertices("INLANE_GUIDES")+vertices("SPLITTER")
     shadow=Plate(464,390)
     for a,b in zip(walls[::2],walls[1::2]):
         shadow.line([(x+2,y+3) for x,y in (project(a),project(b))],(0,9,11,170),6)
@@ -148,6 +148,7 @@ def playfield():
         p.line([a,b],BRASS,4)
         p.line([a,b],INK,2.4)
         p.line([(x-0.7,y-0.6) for x,y in (a,b)],GOLD,0.8)
+    p.gem([project(v) for v in vertices("SPLITTER")[::2]],GILT,JADE)
     wire=[vertices("RAMP")[0],*vertices("WIRE")]
     # Catmull-Rom centerline matches the guided flight in forge.rs.
     path=[]
@@ -417,6 +418,123 @@ def inlays():
     p.finish("palmette")
 
 
+def roster():
+    # Width, waist and shoulder span determine each cut-metal chassis.
+    specs = [
+        ("unit_shield",12,17,"shield"), ("unit_lancer",6,9,"pike"),
+        ("unit_striker",8,12,"sabre"), ("unit_archer",6,10,"bow"),
+        ("unit_frost_mage",5,13,"crystal"), ("unit_mortar",15,13,"tube"),
+        ("unit_cleric",5,8,"halo"), ("unit_storm",7,14,"fork"),
+        ("hero_sniper",7,12,"rail"), ("hero_berserker",6,17,"blades"),
+        ("hero_demolisher",16,22,"hammer"), ("hero_frost",4,17,"shards"),
+        ("hero_paladin",13,18,"tower"), ("hero_alchemist",9,12,"flask"),
+        ("enemy_berserker",9,16,"axes"),
+    ]
+    for name,waist,shoulder,weapon in specs:
+        p=Plate(84,64)
+        cx=35
+        hero=name.startswith("hero")
+        color=RED if weapon=="axes" else "#90d7ef" if weapon in ("crystal","shards") else MINT
+        metal=GILT if hero else BRASS
+        body_y=34 if weapon in ("rail","tube") else 23
+        floating=weapon in ("halo","fork","crystal","shards")
+        for side in [-1,1]:
+            x=cx+side*waist
+            if floating:
+                p.gem([(x,39),(x+side*5,46),(cx+side*4,61)],color,TEAL)
+            else:
+                p.gem([(x-4,40),(x+4,40),(x+side*4+4,57),(x+side*6+4,61),(x+side*4-6,61)],metal,TEAL)
+        p.gem([(cx-shoulder,body_y),(cx-3,body_y-5),(cx+shoulder,body_y+2),
+               (cx+waist,46),(cx-waist,46)],metal if hero else JADE,TEAL)
+        p.gem([(cx-7,body_y-12),(cx+1,body_y-18),(cx+9,body_y-10),
+               (cx+6,body_y-2),(cx-5,body_y-3)],IVORY,TEAL)
+        p.line([(cx+1,body_y-9),(cx+8,body_y-10)],color,2)
+        if weapon in ("shield","tower"):
+            h=4 if hero else 20
+            p.gem([(46,h),(63,h+6),(64,46),(53,60),(43,48)],metal,JADE)
+            p.line([(53,h+7),(54,51)],IVORY,2)
+            if hero:p.gem([(25,15),(19,2),(30,7),(34,14)],MINT,JADE)
+        elif weapon in ("pike","sabre","blades","axes"):
+            if weapon=="pike":
+                p.line([(8,48),(73,20)],metal,3)
+                p.gem([(61,21),(82,15),(66,28)],IVORY,TEAL)
+            else:
+                for sign in ([-1,1] if weapon!="sabre" else [1]):
+                    pts=[(cx+sign*x,y) for x,y in [(9,40),(17,26),(32,8),(27,27),(17,36)]]
+                    if weapon=="axes":pts[2:3]=[(cx+sign*35,18),(cx+sign*36,34)]
+                    p.gem(pts,IVORY,color)
+        elif weapon=="bow":
+            p.arc(47,31,15,23,-90,90,metal,4)
+            p.line([(47,8),(42,32),(47,54)],color)
+            p.line([(40,32),(75,28)],IVORY,2)
+        elif weapon in ("rail","tube"):
+            if weapon=="rail":
+                p.gem([(23,37),(39,30),(81,28),(80,34),(45,38),(29,45)],IVORY,TEAL)
+                p.line([(43,28),(79,26)],color,2)
+                p.poly(chamfer(43,22,12,5,1),metal)
+            else:
+                p.gem([(26,45),(50,9),(63,19),(39,51)],metal,TEAL)
+                p.gem([(48,9),(54,6),(66,15),(63,21)],IVORY,INK)
+                p.oval(27,53,13,8,TEAL,metal,2)
+        elif weapon in ("fork","halo","shards","crystal"):
+            p.line([(52,53),(57,21)],metal,2)
+            if weapon=="halo":
+                p.oval(34,6,14,4,None,GILT,2)
+                for sign in [-1,1]:
+                    p.gem([(cx+sign*5,32),(cx+sign*24,14),(cx+sign*19,33)],IVORY,metal)
+                p.line([(50,20),(64,20)],IVORY,3)
+            elif weapon=="fork":
+                p.line([(46,8),(49,22),(56,28),(64,18),(68,5)],color,3)
+                p.line([(56,27),(56,9)],IVORY,2)
+            else:
+                for x,y in ([(57,14),(13,30),(69,36),(18,10)] if hero else [(57,14)]):
+                    p.gem([(x,y-10),(x+5,y),(x,y+11),(x-5,y)],IVORY,"#3877af")
+        elif weapon=="hammer":
+            p.line([(22,51),(61,19)],metal,5)
+            p.gem([(52,5),(73,16),(68,31),(46,20)],GILT,TEAL)
+            p.gem(chamfer(12,20,15,15,3),IVORY,JADE)
+        elif weapon=="flask":
+            for x,y,r in [(18,28,9),(57,34,8),(34,5,4)]:
+                p.poly([(x-3,y-12),(x+3,y-12),(x+3,y-6),(x+r,y+4),(x+r-3,y+8),(x-r,y+7),(x-3,y-6)],"#6fb94f",IVORY)
+            p.line([(15,24),(13,12),(29,12),(30,18)],metal,3)
+        p.finish(name)
+        path=DEST/(name+".png")
+        with Image.open(path) as image:
+            cropped=image.crop(image.getchannel("A").getbbox())
+        cropped.save(path)
+
+
+def vfx_textures():
+    import numpy as np
+    dest=DEST.parent/"vfx"
+    dest.mkdir(exist_ok=True)
+    y,x=np.mgrid[0:128,0:128]/128.
+    rng=np.random.default_rng(19)
+    def save(name,value):
+        Image.fromarray(np.uint8(np.clip(value,0,1)*255)).save(dest/(name+".png"))
+    noise=0.
+    for size,weight in [(4,.55),(8,.3),(16,.15)]:
+        angles=rng.uniform(0,2*pi,(size,size))
+        ix,iy=(x*size).astype(int),(y*size).astype(int)
+        fx,fy=x*size-ix,y*size-iy
+        def fade(t):return t**3*(t*(6*t-15)+10)
+        for dx,dy in [(0,0),(1,0),(0,1),(1,1)]:
+            angle=angles[(iy+dy)%size,(ix+dx)%size]
+            dot=np.cos(angle)*(fx-dx)+np.sin(angle)*(fy-dy)
+            noise+=weight*dot*(fade(fx) if dx else 1-fade(fx))*(fade(fy) if dy else 1-fade(fy))
+    save("noise_perlin",0.5+noise)
+    distances=[]
+    for cy in range(6):
+        for cx in range(6):
+            sx,sy=(np.array([cx,cy])+rng.uniform(.12,.88,2))/6
+            distances.append(np.hypot((x-sx+.5)%1-.5,(y-sy+.5)%1-.5))
+    nearest=np.partition(distances,1,axis=0)
+    save("noise_voronoi",np.minimum(1,(nearest[1]-nearest[0])*15))
+    radius=np.hypot((x-.5)*2,(y-.5)*2)
+    save("vfx_ring_mask",np.exp(-((radius-.77)/.095)**2))
+    save("vfx_slash_arc",np.exp(-((y-.18-.62*(1-x)**2)/(.014+.05*np.sin(pi*x)))**2)*np.sin(pi*x)**.6)
+
+
 def main():
     DEST.mkdir(parents=True,exist_ok=True)
     playfield()
@@ -429,6 +547,8 @@ def main():
     orbs()
     characters()
     inlays()
+    roster()
+    vfx_textures()
     print(f"Baked {len(list(DEST.glob('*.png')))} PNGs into {DEST}")
 
 

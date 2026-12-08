@@ -184,7 +184,13 @@ fn grade_and_passive_exits() {
             let hero = &g.battle.units[0];
             assert_eq!(
                 (g.reload, g.multiplier, hero.tier, hero.traits, hero.x),
-                (270, 1, tier as u8, 17, landing)
+                (
+                    270,
+                    1,
+                    if tier == 1 { 0 } else { tier as u8 },
+                    if tier == 1 { 0 } else { 17 },
+                    landing
+                )
             );
             for _ in 0..269 {
                 g.step(Input::default());
@@ -268,31 +274,47 @@ fn perf_smoke() {
                 b.free(POPS[i] + vec2(0., -25.), vec2(50., 160.));
             }
         }
-        for (ally, hero, n) in [(true, false, 36), (true, true, 4), (false, false, 10)] {
+        for (ally, n) in [(true, 36), (false, 10)] {
             let count = g
                 .battle
                 .units
                 .iter()
-                .filter(|u| u.ally == ally && (u.tier > 0) == hero)
+                .filter(|u| u.ally == ally && u.tier == 0)
                 .count();
             for i in count..n {
                 g.battle.spawn(
-                    if ally { Kind::Knight } else { Kind::Guard },
+                    if ally {
+                        Module::ALL[i % 12].kind()
+                    } else {
+                        Kind::Guard
+                    },
                     340. + 5. * i as f32,
                     10.,
                     &g.modules,
                 );
-                if hero {
-                    let u = g.battle.units.last_mut().unwrap();
-                    u.tier = 3;
-                    u.star = 3;
-                    u.ultimate = [
-                        Ultimate::Beam,
-                        Ultimate::Frost,
-                        Ultimate::Dome,
-                        Ultimate::Venom,
-                    ][i];
-                }
+            }
+        }
+        for (i, class) in [
+            Ultimate::Beam,
+            Ultimate::Frost,
+            Ultimate::Dome,
+            Ultimate::Venom,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !g
+                .battle
+                .units
+                .iter()
+                .any(|h| h.star == 3 && h.ultimate == class)
+            {
+                g.battle
+                    .spawn(class.hero_kind(), 365. + 9. * i as f32, 10., &g.modules);
+                let h = g.battle.units.last_mut().unwrap();
+                h.tier = 4;
+                h.star = 3;
+                h.ultimate = class;
             }
         }
         if frame % 60 == 0 {
@@ -307,6 +329,7 @@ fn perf_smoke() {
                 ally: true,
                 ticks: 12,
                 fan: 1,
+                style: 5,
             });
         }
         g.post_timer = POST_TICKS;
@@ -330,6 +353,7 @@ fn perf_smoke() {
     }
     let ms = elapsed.as_secs_f64();
     println!("perf_smoke 1000 frames, average {ms:.5} ms");
+    assert!(g.battle.casts >= 4);
     assert!(ms < 0.5);
 }
 
@@ -882,13 +906,22 @@ fn test_manual_active_meteor_drop_rules() {
             ..Default::default()
         },
     ] {
-        for (points, ticks) in [(3, 144), (4, 95), (4, 96)] {
+        for (points, ticks) in [(3, 95), (4, 95), (4, 96)] {
             let mut g = setup(points, ticks);
             for _ in 0..3 {
                 g.step(button);
             }
             assert_eq!(g.metrics.manual_drops, 0);
         }
+        let mut white_iron = setup(0, 120);
+        white_iron.step(button);
+        assert_eq!(
+            (
+                white_iron.metrics.manual_drops,
+                white_iron.battle.units[0].star
+            ),
+            (1, 1)
+        );
         for mode in [
             Mode::Ready,
             Mode::Launch,
@@ -1141,6 +1174,86 @@ fn test_six_hero_ultimates_telegraph_and_effects() {
             Slam => assert!(g.battle.units[1].x > 530. && g.battle.units[1].stun > 0),
             Venom => assert!(g.battle.units[1].etched > 0 && g.battle.units[1].hp < initial),
             _ => assert!(g.battle.units[1].hp < initial),
+        }
+    }
+}
+
+#[test]
+fn test_boss_cannot_damage_base_from_range() {
+    let mut b = Battle::new(5, 100.);
+    b.quota = 0;
+    let mods = Modules::default();
+    b.spawn(Kind::Troll, OUTPOST, 152., &mods);
+    b.spawn(Kind::Elite, 505., 1., &mods);
+    let h = &mut b.units[1];
+    h.star = 3;
+    h.ultimate = Ultimate::Jaunt;
+    h.energy = 100.;
+    h.max_hp = 10_000_000.;
+    h.hp = h.max_hp;
+    h.atk = 0.;
+    let mut rng = Rng::new(3);
+    let mut jaunt = false;
+    let mut stone = false;
+    for _ in 0..3600 {
+        b.step(5, &mut rng);
+        jaunt |= b.zones.iter().any(|z| z.kind == Ultimate::Jaunt);
+        stone |= b.shots.iter().any(|s| !s.ally);
+        assert!(b.units[0].x > BASE_MELEE_CONTACT_X);
+        assert_eq!(b.camp_hp, 100.);
+    }
+    assert!(jaunt && stone);
+}
+
+#[test]
+fn test_eight_units_and_six_distinct_hero_classes() {
+    use std::collections::BTreeSet;
+    let mut ids = BTreeSet::new();
+    let mut packed = Vec::new();
+    for m in Module::ALL {
+        let mut g = Game::new(1);
+        g.unit(m.kind(), CAMP);
+        g.pack(&mut packed);
+        ids.insert(packed[55 + 9 * g.balls.len()] as u8);
+    }
+    for bit in [16, 1, 8, 32, 64, 4] {
+        let mut g = Game::new(1);
+        let mut ball = Ball::new(1);
+        ball.traits = bit;
+        g.hero(&ball, CAMP, DropKind::Tactical);
+        g.pack(&mut packed);
+        ids.insert(packed[55 + 9 * g.balls.len()] as u8);
+    }
+    assert_eq!(ids, (0..14).collect());
+    for m in [Module::Mortar, Module::Prism, Module::Ward] {
+        let mut b = Battle::new(1, 100.);
+        b.quota = 0;
+        let mods = Modules::default();
+        b.crates = [0.; 2];
+        b.spawn(m.kind(), 360., 1., &mods);
+        for x in [398., 460., 478.] {
+            b.spawn(
+                if m == Module::Ward {
+                    Kind::Knight
+                } else {
+                    Kind::Guard
+                },
+                x,
+                2.,
+                &mods,
+            );
+        }
+        for u in &mut b.units[1..] {
+            u.cooldown = 500;
+            u.hp = 90.;
+        }
+        b.step(1, &mut Rng::new(3));
+        match m {
+            Module::Ward => assert!(b.units[3].hp > 90.),
+            Module::Mortar => {
+                assert!(b.units[3].hp < 90. && b.units[2].hp < 90. && b.units[1].hp == 90.)
+            }
+            _ => assert!(b.units[1..].iter().all(|u| u.hp < 90.)),
         }
     }
 }
