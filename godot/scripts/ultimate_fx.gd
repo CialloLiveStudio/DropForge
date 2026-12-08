@@ -14,8 +14,8 @@ var pool:Array[ColorRect]=[]
 var used:=PackedInt32Array([0,0,0,0,0,0])
 
 func _ready()->void:
-    vignette.position=Vector2(536,104)
-    vignette.size=Vector2(732,512)
+    vignette.position=Vector2(0,692)
+    vignette.size=Vector2(720,308)
     vignette.mouse_filter=Control.MOUSE_FILTER_IGNORE
     var shade:=ShaderMaterial.new()
     shade.shader=preload("res://shaders/ultimate_vignette.gdshader")
@@ -43,11 +43,11 @@ func effect(kind:int,origin:float,target:float,r:float,t:float,warning:bool,impa
     if used[kind]>=PER_CLASS:return
     var node:=pool[kind*PER_CLASS+used[kind]]
     used[kind]+=1
-    var center:=Vector2(target,512)
+    var center:=Vector2(target,917)
     var dimensions:=Vector2(r*2,108)
     if kind==0:
-        dimensions=Vector2(maxf(35,1240-origin),8 if warning else 25)
-        center=Vector2(origin+dimensions.x/2,475)
+        dimensions=Vector2(maxf(35,696-origin),8 if warning else 25)
+        center=Vector2(origin+dimensions.x/2,870)
     elif kind==1:
         dimensions=Vector2(clampf(r*2,80,300),60)
         center.y-=19
@@ -66,7 +66,7 @@ func sync()->void:
     used.fill(0)
     var s:PackedFloat32Array=host.data
     var count:=int(s[12])
-    var events:=forge_offset(s)+5+2*count
+    var events:=forge_offset(s)+5+6*count
     vignette.hide()
     for i in int(s[events]):
         var fx:=events+1+5*i
@@ -103,10 +103,14 @@ func _draw()->void:
     for i in count:
         var n:=detail+7*i
         if s[n]==0:continue
-        var body:Sprite2D=host.play.units[i]
-        var top:=body.position-Vector2(0,body.texture.get_height()*body.scale.y+6)
+        var body:ArticulatedUnitRig=host.play.units[i]
+        var top:=body.position-Vector2(0,body.height+6)
         stamp("crown_%d"%int(s[n]),top,Vector2(8*s[n],8))
         box(top.x-11,top.y+4,22,2,INK)
         box(top.x-11,top.y+4,22*s[n+2]/100,2,GOLD)
         if s[n+3]>0:label(top.x-18,top.y-6,SKILLS[int(s[n+1])],10,GOLD)
-        if s[n+5]!=0:stamp("glow_gold",body.position-Vector2(0,19),Vector2(36,75),Color(1,1,1,minf(1,absf(s[n+5])/36)))
+        if s[n+5]!=0:
+            var portrait:Texture2D=host.play.registry.textures[8+int(s[n+1])]
+            var dims:=portrait.get_size()*40/portrait.get_height()
+            draw_texture_rect(portrait,Rect2(top-dims/2-Vector2(0,28),dims),false)
+            stamp("glow_gold",body.position-Vector2(0,19),Vector2(36,75),Color(1,1,1,minf(1,absf(s[n+5])/36)))

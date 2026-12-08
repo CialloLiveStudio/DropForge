@@ -24,7 +24,7 @@ try {
     # Allow the opening BallReady cue to finish before checking native teardown.
     Invoke-Checked $console @("--headless", "--path", $project, "--max-fps", "60", "--quit-after", "120")
     if (!$SkipShowcase -and !$Web) {
-        Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "1280x720", "--fixed-fps", "60", "--script", "res://scripts/showcase.gd")
+        Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "720x1040", "--fixed-fps", "60", "--script", "res://scripts/showcase.gd")
     }
     New-Item -ItemType Directory -Force dist/windows | Out-Null
     Invoke-Checked $console @("--headless", "--path", $project, "--export-release", "Windows Desktop")

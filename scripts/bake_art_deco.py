@@ -13,7 +13,7 @@ BATTLE = (ROOT / "rust/core/src/battle.rs").read_text()
 GAME = (ROOT / "rust/core/src/game.rs").read_text()
 INK, VELVET, TEAL = "#071619", "#0F2A2F", "#225156"
 GOLD, BRASS, GILT = "#D9B36C", "#8C6D38", "#FFD875"
-MINT, IVORY, RED, FIRE = "#3DF5C8", "#F5F2E8", "#FF3B5C", "#FF8A3D"
+MINT, IVORY, RED, FIRE = "#3DF5C8", "#F5F2E8", "#FF3B5C", "#FF8A2B"
 JADE, RUBY = "#168578", "#8C263E"
 S = 2
 
@@ -36,7 +36,7 @@ def project(p):
     x0, x1, right, left = map(float, re.search(
         r"([\d.]+) \+ \(x - ([\d.]+)\) \* if x > [\d.]+ \{ ([\d.]+) \} else \{ ([\d.]+) \}", GAME[GAME.index("pub fn screen_x"):]).groups())
     y0, y1, sy = map(float, re.search(r"([\d.]+) \+ \(y - ([\d.]+)\) \* ([\d.]+)", GAME).groups())
-    return x0 + (p[0] - x1) * (right if p[0] > x1 else left) - 12, y0 + (p[1] - y1) * sy - 12
+    return x0 + (p[0] - x1) * (right if p[0] > x1 else left), y0 + (p[1] - y1) * sy - 64
 
 
 def chamfer(x, y, w, h, c):
@@ -53,15 +53,16 @@ def tint(a, b, t):
 
 
 class Plate:
-    def __init__(self, w, h, fill=(0,0,0,0)):
-        self.im = Image.new("RGBA", (w*S,h*S), fill)
+    def __init__(self, w, h, fill=(0,0,0,0), density=S):
+        self.density=density
+        self.im = Image.new("RGBA", (w*self.density,h*self.density), fill)
         self.d = ImageDraw.Draw(self.im)
 
     def points(self, pts):
-        return [(round(x*S),round(y*S)) for x,y in pts]
+        return [(round(x*self.density),round(y*self.density)) for x,y in pts]
 
     def line(self, pts, color, w=1):
-        self.d.line(self.points(pts), fill=color, width=max(1,round(w*S)), joint="curve")
+        self.d.line(self.points(pts), fill=color, width=max(1,round(w*self.density)), joint="curve")
 
     def poly(self, pts, fill, edge=None, w=1):
         self.d.polygon(self.points(pts), fill=fill)
@@ -69,10 +70,10 @@ class Plate:
             self.line([*pts,pts[0]], edge,w)
 
     def oval(self,x,y,rx,ry,fill,edge=None,w=1):
-        self.d.ellipse(self.points([(x-rx,y-ry),(x+rx,y+ry)]),fill=fill,outline=edge,width=max(1,round(w*S)))
+        self.d.ellipse(self.points([(x-rx,y-ry),(x+rx,y+ry)]),fill=fill,outline=edge,width=max(1,round(w*self.density)))
 
     def arc(self,x,y,rx,ry,start,end,color,w=1):
-        self.d.arc(self.points([(x-rx,y-ry),(x+rx,y+ry)]),start,end,fill=color,width=max(1,round(w*S)))
+        self.d.arc(self.points([(x-rx,y-ry),(x+rx,y+ry)]),start,end,fill=color,width=max(1,round(w*self.density)))
 
     def gem(self, pts, light, dark, edge=GOLD):
         x = sum(p[0] for p in pts)/len(pts)
@@ -86,12 +87,12 @@ class Plate:
         im=self.im
         if shadow:
             shade=Image.new("RGBA",im.size)
-            shade.putalpha(im.getchannel("A").filter(ImageFilter.GaussianBlur(1.7*S)).point(lambda a:a*0.60))
+            shade.putalpha(im.getchannel("A").filter(ImageFilter.GaussianBlur(1.7*self.density)).point(lambda a:a*0.60))
             layer=Image.new("RGBA",im.size)
-            layer.alpha_composite(shade,(S,2*S))
+            layer.alpha_composite(shade,(self.density,2*self.density))
             layer.alpha_composite(im)
             im=layer
-        im.resize((im.width//S,im.height//S),Image.Resampling.LANCZOS).save(DEST/(name+".png"))
+        im.resize((im.width//self.density,im.height//self.density),Image.Resampling.LANCZOS).save(DEST/(name+".png"))
 
 
 def velvet(w,h):
@@ -109,7 +110,7 @@ def velvet(w,h):
 
 
 def playfield():
-    p=velvet(496,696)
+    p=velvet(720,600)
     cx,cy=project((193,295))
     # Engraved sunburst, stepped fan and concentric guilloche.
     for n in range(49):
@@ -139,7 +140,7 @@ def playfield():
             p.line(route,"#5B5742",0.8)
             p.oval(x+d*18,y-10,1.4,1.4,BRASS)
     walls=vertices("WALLS")+vertices("INLANE_GUIDES")+vertices("SPLITTER")
-    shadow=Plate(496,696)
+    shadow=Plate(720,600)
     for a,b in zip(walls[::2],walls[1::2]):
         shadow.line([(x+2,y+3) for x,y in (project(a),project(b))],(0,9,11,170),6)
     p.im.alpha_composite(shadow.im.filter(ImageFilter.GaussianBlur(2*S)))
@@ -197,21 +198,21 @@ def frame(name,w,h,glass=False):
 
 
 def bridge():
-    w,h=732,512
+    w,h=720,308
     p=Plate(w,h)
-    ground=scalar(BATTLE,"GROUND")-104
+    ground=int(scalar(BATTLE,"GROUND"))-692
     for y in range(h):
-        p.line([(0,y),(w,y)],tint("#112D39","#77978B",min(1,y/410)),1.2)
+        p.line([(0,y),(w,y)],tint("#112D39","#77978B",min(1,y/270)),1.2)
     for r in range(117,0,-2):
-        p.oval(535,130,r,r,tint("#385758","#F2CF88",(1-r/117)**1.8))
+        p.oval(535,70,r,r,tint("#385758","#F2CF88",(1-r/117)**1.8))
     for r in [95,101,122]:
-        p.arc(535,130,r,r,0,360,"#8B977B",0.7)
+        p.arc(535,70,r,r,0,360,"#8B977B",0.7)
     rng=random.Random(138)
     for layer in range(3):
         x=-30
         while x < w:
             width=rng.randint(25,58)
-            roof=rng.randint(66,190)+layer*49
+            roof=rng.randint(35,117)+layer*24
             color=["#446566","#345557","#23444A"][layer]
             p.poly([(x,ground),(x,roof+20),(x+width*.18,roof+20),(x+width*.18,roof+8),
                     (x+width*.36,roof+8),(x+width*.5,roof-15),(x+width*.65,roof+8),
@@ -232,7 +233,21 @@ def bridge():
         p.line([(x,ground-21),(x+(x-w/2)*.3,h)],"#61716A",1.2)
     for x in range(0,w,84):
         p.gem(ring(x,ground+66,35,10,4),"#56615A","#162C31",BRASS)
+    # Stepped gate pylons and nested Process portal ribs.
+    for x,color in [(27,GOLD),(693,RED)]:
+        for k in range(3):
+            p.poly(chamfer(x-27+k*5,ground-163+k*9,54-k*10,164-k*9,12-k*3),INK,color,1.4)
+        for y in range(ground-130,ground-5,17):
+            p.poly([(x-14,y+8),(x,y),(x+14,y+8),(x,y+4)],color)
+        p.gem(ring(x,ground-147,8,15,4),IVORY,color)
+    for x in [240,480]:
+        p.line([(x,ground-20),(x,h)],GOLD)
     p.finish("trench_bridge_bg")
+    seam=Plate(720,28,(6,13,14,225))
+    for y in [1,4,24,27]:seam.line([(0,y),(720,y)],BRASS)
+    for x in range(0,721,24):
+        seam.line([(x-4,9),(x,13),(x+4,9)],GOLD if x%240==0 else "#605236")
+    seam.finish("gravity_seam")
 
 
 def hardware():
@@ -432,14 +447,21 @@ def roster():
         ("hero_sniper",7,12,"rail"), ("hero_berserker",6,17,"blades"),
         ("hero_demolisher",16,22,"hammer"), ("hero_frost",4,17,"shards"),
         ("hero_paladin",13,18,"tower"), ("hero_alchemist",9,12,"flask"),
-        ("enemy_berserker",9,16,"axes"),
+        ("enemy_berserker",9,16,"axes"), ("enemy_process",8,12,"sabre"),
+        ("enemy_elite",13,17,"tower"), ("enemy_archer",7,11,"bow"),
+        ("siege_troll",17,25,"hammer"), ("enemy_prism",5,15,"shards"),
     ]
     for name,waist,shoulder,weapon in specs:
-        p=Plate(84,64)
+        rig_dir=DEST.parent/"rig_parts"/name
+        rig_dir.mkdir(parents=True,exist_ok=True)
+        parts={key:Plate(84,64,density=6) for key in ("legs","cape","torso","offhand","weapon_arm")}
+        p=parts["legs"]
         cx=35
         hero=name.startswith("hero")
         color=RED if weapon=="axes" else "#90d7ef" if weapon in ("crystal","shards") else MINT
-        metal=GILT if hero else BRASS
+        enemy=name.startswith("enemy") or name=="siege_troll"
+        if enemy:color=RED
+        metal="#AB7472" if enemy else GILT if hero else BRASS
         body_y=34 if weapon in ("rail","tube") else 23
         floating=weapon in ("halo","fork","crystal","shards")
         for side in [-1,1]:
@@ -448,11 +470,40 @@ def roster():
                 p.gem([(x,39),(x+side*5,46),(cx+side*4,61)],color,TEAL)
             else:
                 p.gem([(x-4,40),(x+4,40),(x+side*4+4,57),(x+side*6+4,61),(x+side*4-6,61)],metal,TEAL)
+        p=parts["cape"]
+        if weapon=="shards" or name=="siege_troll":
+            p.oval(cx,25,25,19,None,color,2)
+            for angle in range(0,360,60):
+                p.gem(ring(cx+25*cos(angle*pi/180),25+19*sin(angle*pi/180),3,5,4),IVORY,color)
+        else:
+            p.gem([(cx-9,body_y),(cx+3,body_y+3),(cx-8,55),(cx-25,60),(cx-17,34)],color,INK,metal)
+        p=parts["offhand"]
+        p.gem([(cx-10,24),(cx-17,28),(cx-20,38),(cx-12,40),(cx-6,30)],metal,TEAL)
+        if weapon in ("blades","axes","tower","shield"):
+            p.gem([(10,18),(23,22),(26,37),(17,47),(9,34)],IVORY,color)
+        p=parts["torso"]
         p.gem([(cx-shoulder,body_y),(cx-3,body_y-5),(cx+shoulder,body_y+2),
                (cx+waist,46),(cx-waist,46)],metal if hero else JADE,TEAL)
         p.gem([(cx-7,body_y-12),(cx+1,body_y-18),(cx+9,body_y-10),
                (cx+6,body_y-2),(cx-5,body_y-3)],IVORY,TEAL)
         p.line([(cx+1,body_y-9),(cx+8,body_y-10)],color,2)
+        # Layered gorget, breastplate fluting and piston caps read at bridge scale.
+        p.poly([(cx-shoulder+2,body_y+1),(cx,body_y+6),(cx+shoulder-2,body_y+1),
+                (cx+waist-2,body_y+9),(cx,body_y+12),(cx-waist+2,body_y+9)],INK,metal)
+        for offset in (-5,0,5):
+            p.line([(cx+offset,body_y+12),(cx+offset*.7,44)],metal,.7)
+        p.gem(ring(cx,body_y+8,3,4,4),IVORY,color)
+        for side in [-1,1]:
+            p.oval(cx+side*(shoulder-2),body_y+2,3,3,INK,metal)
+            parts["legs"].oval(cx+side*waist,47,2.7,2.7,INK,metal)
+        if name=="siege_troll":
+            for side in [-1,1]:
+                x=cx+side*17
+                p.gem([(x-side*4,24),(x+side*5,9),(x+side*12,3),(x+side*9,27)],RED,RUBY)
+            p.poly(chamfer(cx-7,body_y-12,16,7,2),INK,metal)
+            p.line([(cx-5,body_y-9),(cx+6,body_y-10)],RED,1.6)
+        p=parts["weapon_arm"]
+        p.gem([(41,22),(49,25),(56,35),(51,40),(42,32)],metal,TEAL)
         if weapon in ("shield","tower"):
             h=4 if hero else 20
             p.gem([(46,h),(63,h+6),(64,46),(53,60),(43,48)],metal,JADE)
@@ -501,6 +552,10 @@ def roster():
             for x,y,r in [(18,28,9),(57,34,8),(34,5,4)]:
                 p.poly([(x-3,y-12),(x+3,y-12),(x+3,y-6),(x+r,y+4),(x+r-3,y+8),(x-r,y+7),(x-3,y-6)],"#6fb94f",IVORY)
             p.line([(15,24),(13,12),(29,12),(30,18)],metal,3)
+        p=Plate(84,64,density=6)
+        for key,part in parts.items():
+            part.im.resize((252,192),Image.Resampling.LANCZOS).save(rig_dir/(key+".png"))
+            p.im.alpha_composite(part.im)
         p.finish(name)
         path=DEST/(name+".png")
         with Image.open(path) as image:
@@ -565,7 +620,7 @@ def fortress():
 def main():
     DEST.mkdir(parents=True,exist_ok=True)
     playfield()
-    frame("cabinet_frame_glass",496,696,True)
+    frame("cabinet_frame_glass",720,600,True)
     frame("hud_panel",732,92)
     frame("upgrade_card",162,130)
     frame("upgrade_panel",534,205)

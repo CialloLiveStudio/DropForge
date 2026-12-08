@@ -120,7 +120,7 @@ func _process(delta:float)->void:
 			elif i in [3,4,10,11,12,19]:pitch=audio.combo_pitch(int(data[15]))
 			audio.play_cue(SOUNDS[i],pitch)
 	refresh()
-	var fx:=forge_offset(data)+5+2*int(data[12])
+	var fx:=forge_offset(data)+5+6*int(data[12])
 	for i in int(data[fx]):
 		var cast_frame:=int(data[0]-data[fx+5+i*5])
 		if int(data[fx+1+i*5])==4 and cast_frame>last_big_ult:
@@ -157,7 +157,7 @@ func _input(event:InputEvent)->void:
 			for i in 3:
 				if card_rect(i).has_point(pos):choose(i)
 		elif int(data[1])>=2:restart()
-		elif Rect2(460,140,43,559).has_point(pos) and has_waiting_ball():
+		elif Rect2(666,75,48,585).has_point(pos) and has_waiting_ball():
 			dragging=true
 			drag_start=pos.y
 			drag_power=0

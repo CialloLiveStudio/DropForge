@@ -14,10 +14,10 @@ func caption(parent:Node,x:float,baseline:float,title:String,px:int,color:=PAPER
 	parent.add_child(l)
 
 func _ready()->void:
-	sprite("playfield_base",Vector2(260,360),Vector2(496,696),self)
-	sprite("cabinet_frame_glass",Vector2(260,360),Vector2(496,696),self)
-	sprite("trench_bridge_bg",Vector2(902,360),Vector2(732,512),self)
-	sprite("fortress_wall",Vector2(522,360),Vector2(28,696),self)
+	sprite("playfield_base",Vector2(360,364),Vector2(720,600),self)
+	sprite("cabinet_frame_glass",Vector2(360,364),Vector2(720,600),self)
+	sprite("trench_bridge_bg",Vector2(360,846),Vector2(720,308),self)
+	sprite("gravity_seam",Vector2(360,678),Vector2(720,28),self)
 	sprite("drop_pod",point(host.table.pod),Vector2(54,58),self)
 	sprite("magnet_disc",point(host.table.saucer),Vector2(34,38),self)
 	sprite("lock",point(host.table.lock),Vector2(34,32),self)

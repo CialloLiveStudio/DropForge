@@ -157,7 +157,11 @@ fn installed_modules_drop_and_forge_independently() {
             Module::Prism => assert_eq!(g.balls[1].shadow, 840),
             Module::Ward => assert_eq!(g.battle.camp_hp, 78.),
             Module::Furnace => assert_eq!(g.balls[0].mode, Mode::Furnace),
-            Module::Mortar => assert_eq!(g.battle.shots.len(), 1),
+            Module::Mortar => assert!(
+                g.effects
+                    .iter()
+                    .any(|fx| fx.kind == Impact::Mortar && fx.x == deployment_x(at.x))
+            ),
             Module::Magnet => assert!(g.balls[0].vel.y < 0.),
             _ => {}
         }
@@ -174,7 +178,8 @@ fn grade_and_passive_exits() {
         (15, 3, 1.16),
         (16, 4, 1.26),
     ] {
-        for (x, landing) in [(30., CAMP + 36.), (193., 600.), (355., OUTPOST - 44.)] {
+        for x in [30., 193., 355.] {
+            let landing = deployment_x(x);
             let mut g = Game::new(17);
             let b = &mut g.balls[0];
             b.points = points;
@@ -208,7 +213,7 @@ fn grade_and_passive_exits() {
 fn pod_sweep_landing_cluster_stun_frenzy_and_observation() {
     let mut g = Game::new(12);
     g.multiplier = 3;
-    for x in [371., 480., 484., 498.] {
+    for x in [371., 595., 604., 618.] {
         g.battle.spawn(Kind::Troll, x, 1., &g.modules);
     }
     let b = &mut g.balls[0];
@@ -222,7 +227,7 @@ fn pod_sweep_landing_cluster_stun_frenzy_and_observation() {
         (1, 270, 0, 3)
     );
     let h = &g.battle.units[4];
-    assert_eq!((h.tier, h.traits, h.x), (3, 5, 480.));
+    assert_eq!((h.tier, h.traits, h.x), (3, 5, deployment_x(POD.x)));
     for _ in 0..29 {
         g.step(Input::default());
     }
@@ -255,7 +260,7 @@ fn snapshot_matches_simulation() {
     g.handle(0, Hit::Pop(0));
     let mut v = vec![];
     g.pack(&mut v);
-    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 12 + 36 + 13);
+    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 12 + 40 + 13);
     assert_eq!(
         &v[17..24],
         &[1., screen_x(FEED.x), screen_y(FEED.y), 1., 1., 1., 1.]
@@ -527,12 +532,12 @@ fn flags_freeze_then_restore_the_same_army_and_table() {
 }
 
 #[test]
-fn excess_deployments_stack_banner_without_changing_veterans() {
+fn excess_deployments_stack_banner_after_veteran_upgrade() {
     let mut g = Game::new(7);
-    for _ in 0..37 {
+    for _ in 0..21 {
         g.unit(Kind::Knight, CAMP);
     }
-    assert_eq!((g.battle.units.len(), g.battle.banner), (36, 1));
+    assert_eq!((g.battle.units.len(), g.battle.banner), (10, 1));
     let b = g.balls[0].clone();
     for _ in 0..30 {
         g.hero(&b, CAMP, DropKind::Drain);
@@ -540,7 +545,7 @@ fn excess_deployments_stack_banner_without_changing_veterans() {
             g.battle.resolve_arrivals();
         }
     }
-    assert_eq!((g.battle.units.len(), g.battle.banner), (40, 19));
+    assert_eq!((g.battle.units.len(), g.battle.banner), (14, 19));
 }
 
 #[test]
@@ -642,7 +647,7 @@ fn test_flipper_sightlines_and_angle_spread() {
                 lift = next;
                 if tick == 0 {
                     assert!(hits.contains(&Hit::Flip(side)));
-                    angles.push((b.vel.x * 1.25).atan2(-b.vel.y * 1.45).to_degrees());
+                    angles.push((b.vel.x * 1.8).atan2(-b.vel.y * 1.25).to_degrees());
                 }
                 if side == 1 && tick < 60 && prev.x > 298. && prev.y < 315. {
                     assert!(b.vel.y < 0., "early rebound at {prev:?}");
@@ -809,7 +814,7 @@ fn test_chevron_spotlight_mission_and_resonance() {
         (units[0].frenzy, units[1].frenzy, units[2].frenzy),
         (240, 0, 0)
     );
-    assert!(units[1].hp < enemy_hp && units[2].hp <= 0.);
+    assert!(units[1].hp == enemy_hp && units[2].hp <= 0.);
     assert_eq!(
         game.events.iter().filter(|e| e.kind == "Chevron").count(),
         3
@@ -845,7 +850,7 @@ fn test_drop_pod_magnetic_capture_tier_gated() {
     for points in [0, 4, 9] {
         let mut g = Game::new(19);
         g.battle.quota = 0;
-        for x in [355., 502., 508., 510.] {
+        for x in [355., 594., 602., 610.] {
             g.battle.spawn(Kind::Troll, x, 2., &g.modules);
         }
         g.multiplier = 3;
@@ -881,7 +886,7 @@ fn test_drop_pod_magnetic_capture_tier_gated() {
         );
         let hero = &g.battle.units[4];
         assert_eq!((hero.drop, hero.traits), (DropKind::Super, 4));
-        assert!((490. ..512.).contains(&hero.x));
+        assert_eq!(hero.x, deployment_x(POD.x));
         for _ in 0..29 {
             g.step(Input::default());
         }
@@ -1098,7 +1103,7 @@ fn test_hero_cap_four_merge_starup_and_overcharge() {
     ball.class = Ultimate::Beam;
     for rank in 2..=3 {
         g.battle.units[0].hp = 1.;
-        g.hero(&ball, CAMP, DropKind::Super);
+        g.hero(&ball, OUTPOST, DropKind::Super);
         for _ in 0..30 {
             g.battle.resolve_arrivals();
         }
@@ -1319,4 +1324,100 @@ fn test_siege_crystal_spawn_and_shatter_debuff() {
     assert_eq!((g.battle.crystal_mask(), g.metrics.crystals), (0, 1));
     assert_eq!(g.battle.units[0].stun, 119);
     assert!(g.battle.units[0].hp <= hp * 0.65);
+}
+
+#[test]
+fn test_vertical_drop_x_mapping_and_zone_effects() {
+    for (ball_x, stun) in [(65., 0), (190., 60), (330., 90)] {
+        let mut game = Game::new(42);
+        game.battle.quota = 0;
+        let x = deployment_x(ball_x);
+        let origin = vec2(ball_x, 510.);
+        assert!((screen_x(ball_x) - field_x(x)).abs() < 0.001);
+        game.battle.spawn(Kind::Troll, x, 10., &game.modules);
+        let mut ball = Ball::new(9);
+        ball.free(origin, Vec2::default());
+        game.drain(ball);
+        assert_eq!(game.battle.units[1].x, x);
+        game.battle.units[0].stun = 29;
+        for _ in 0..30 {
+            game.battle.step(1, &mut game.rng);
+        }
+        let enemy = &game.battle.units[0];
+        assert_eq!(enemy.stun, stun);
+        assert_eq!(game.battle.units[1].shield > 0, stun == 0);
+        if stun > 0 {
+            assert!(enemy.x > x && enemy.hp < enemy.max_hp);
+        }
+    }
+    assert_eq!(deployment_x(-200.), CAMP);
+    assert_eq!(deployment_x(900.), OUTPOST);
+}
+
+#[test]
+fn test_vertical_orbital_strike_alignment() {
+    for (toy, hit) in [
+        (POPS[0], Hit::Pop(0)),
+        (RAMP, Hit::Ramp),
+        (SWIVEL, Hit::SwivelFire),
+    ] {
+        let mut game = Game::new(42);
+        let x = deployment_x(toy.x);
+        game.battle.spawn(Kind::Guard, x, 10., &game.modules);
+        game.battle.spawn(Kind::Guard, OUTPOST, 10., &game.modules);
+        let card = game.balls[0].clone();
+        game.hero(&card, CAMP, DropKind::Drain);
+        game.handle(0, hit);
+        assert!(game.battle.units[0].hp < game.battle.units[0].max_hp);
+        assert_eq!(game.battle.units[1].hp, game.battle.units[1].max_hp);
+        assert_eq!(
+            game.battle.units[2].energy,
+            if toy == RAMP { 15. } else { 0. }
+        );
+        let fx = game.effects[0];
+        assert!((field_x(fx.x) - screen_x(toy.x)).abs() < 0.001);
+    }
+}
+
+#[test]
+fn test_elite_unit_cap_and_veteran_merge() {
+    let mut g = Game::new(2);
+    for _ in 0..9 {
+        g.unit(Kind::Ranger, CAMP);
+    }
+    g.unit(Kind::Knight, CAMP);
+    let hp = g.battle.units[9].max_hp;
+    let atk = g.battle.units[9].atk;
+    for rank in 1..=2 {
+        g.unit(Kind::Knight, OUTPOST);
+        let veteran = &g.battle.units[9];
+        assert_eq!(
+            (veteran.veteran_rank, veteran.max_hp, veteran.atk),
+            (rank, hp * 1.3, atk * 1.3)
+        );
+        assert_eq!(g.battle.units.len(), 10);
+    }
+    assert_eq!(g.battle.banner, 1);
+}
+
+#[test]
+fn test_articulated_anim_state_and_hit_recoil_ffi() {
+    let mut g = Game::new(9);
+    g.unit(Kind::Knight, CAMP);
+    let mut buf = vec![];
+    for expected in 0..6 {
+        let u = &mut g.battle.units[0];
+        u.moving = expected == 1;
+        u.cooldown = if expected == 2 { 7 } else { 0 };
+        u.slash = if expected == 3 { 3 } else { 0 };
+        u.hit_flash = if expected == 4 { 4 } else { 0 };
+        u.charge = if expected == 5 { 8 } else { 0 };
+        u.veteran_rank = 1;
+        g.pack(&mut buf);
+        let anim = &buf[buf.len() - 18..buf.len() - 12];
+        assert_eq!(anim[2], expected as f32);
+        assert!((0. ..=1.).contains(&anim[3]));
+        assert_eq!(anim[4] > 0., expected == 4);
+        assert_eq!(anim[5], 1.);
+    }
 }

@@ -568,6 +568,7 @@ impl Ball {
             }
             let offset = distance_to_segment(POD, prev, self.p);
             if offset.len() <= POD_MOUTH && self.pips == 3 {
+                self.p = POD;
                 hits.push(Hit::Meteor);
                 break;
             }

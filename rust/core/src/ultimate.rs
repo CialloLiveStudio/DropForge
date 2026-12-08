@@ -62,20 +62,25 @@ impl Battle {
             })
             .map(|(i, _)| i)
     }
-    pub(crate) fn meteor_landing(&mut self, x: f32, drop: DropKind, tier: u8) {
-        let (radius, damage, stun) = if drop == DropKind::Super {
+    pub(crate) fn meteor_landing(&mut self, x: f32, tier: u8) {
+        let screen = crate::field_x(x);
+        if screen < 240. {
+            return;
+        }
+        let (radius, damage, stun) = if screen > 480. {
             (82., 68., 90)
         } else {
             (64., 40., 60)
         };
         self.meteor_impact = true;
-        self.blast(x, radius, damage * f32::from(tier), 0);
+        self.blast(x, radius, damage * f32::from(tier.max(1)), 0);
         for e in self
             .units
             .iter_mut()
             .filter(|e| !e.ally && (e.x - x).abs() <= radius)
         {
             e.stun = e.stun.max(stun);
+            e.x = (e.x + 18.).min(OUTPOST);
         }
     }
     pub(crate) fn resolve_arrivals(&mut self) {
@@ -87,14 +92,29 @@ impl Battle {
                 continue;
             }
             let mut arrival = self.arrivals.remove(i);
-            if arrival.drop != DropKind::Drain {
-                self.meteor_landing(arrival.x, arrival.drop, arrival.tier);
+            if arrival.zone_drop {
+                if crate::field_x(arrival.x) < 240. {
+                    arrival.shield = 120;
+                }
+                self.meteor_landing(arrival.x, arrival.tier);
                 if arrival.drop == DropKind::Super {
                     arrival.frenzy = 300;
                 }
             }
+            if arrival.star == 0 {
+                if self.regular_count() >= 10 {
+                    if let Some(target) = self.merge_regular(arrival.kind, arrival.shield) {
+                        self.merges.push((arrival.x, target));
+                    }
+                } else {
+                    self.units.push(arrival);
+                }
+                continue;
+            }
             if let Some(j) = self.merge_target(arrival.ultimate) {
                 let u = &mut self.units[j];
+                self.merges.push((arrival.x, u.x));
+                u.shield = u.shield.max(arrival.shield);
                 if u.star < 3 {
                     let scale = if u.star == 1 { 1.5 } else { 2.15 / 1.5 };
                     u.star += 1;

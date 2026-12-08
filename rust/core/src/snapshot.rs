@@ -71,11 +71,7 @@ impl Game {
             };
             let y = u.origin_y + (GROUND + lane - u.origin_y) * progress * progress;
             out.extend([
-                if u.drop == DropKind::Super {
-                    screen_x(POD.x) + (field_x(u.x) - screen_x(POD.x)) * progress
-                } else {
-                    field_x(u.x)
-                },
+                field_x(u.x),
                 y,
                 u.archetype() as u8 as f32,
                 u.ally as u8 as f32,
@@ -95,7 +91,7 @@ impl Game {
             ]);
         }
         for b in &self.battle.bursts {
-            out.extend([field_x(b.x), b.radius * 1.24, b.ticks as f32]);
+            out.extend([field_x(b.x), b.radius * BRIDGE_SCALE, b.ticks as f32]);
         }
         // Cabinet section: fixed scalars, six queue slots, per-ball details, reward flights.
         out.extend([
@@ -166,7 +162,7 @@ impl Game {
                 z.star as f32,
                 field_x(z.origin),
                 field_x(z.x),
-                z.radius * 1.24,
+                z.radius * BRIDGE_SCALE,
                 z.left as f32,
                 z.duration as f32,
                 self.battle
@@ -189,13 +185,44 @@ impl Game {
             pivot.is_some() as u8 as f32,
         ]);
         for u in &self.battle.units {
-            out.extend([u.cooldown as f32, u.crystal.map_or(-1., |slot| slot as f32)]);
+            let (state, phase) = if u.hit_flash > 0 {
+                (4, f32::from(u.hit_flash) / 5.)
+            } else if u.charge > 0 {
+                (5, 1. - f32::from(u.charge) / 22.)
+            } else if u.slash > 0 {
+                (3, 1. - f32::from(u.slash) / 12.)
+            } else if !u.moving && (1..=10).contains(&u.cooldown) {
+                (2, 1. - f32::from(u.cooldown) / 10.)
+            } else if u.moving {
+                (1, ((self.frame + u.id) % 32) as f32 / 32.)
+            } else {
+                (0, ((self.frame + u.id) % 120) as f32 / 120.)
+            };
+            out.extend([
+                u.cooldown as f32,
+                u.crystal.map_or(-1., |slot| slot as f32),
+                state as f32,
+                phase.clamp(0., 1.),
+                if matches!(
+                    u.archetype(),
+                    Archetype::Shield | Archetype::TowerKnight | Archetype::ArmoredGuard
+                ) {
+                    u.hit_flash as f32
+                } else {
+                    0.
+                },
+                u.veteran_rank as f32,
+            ]);
         }
         out.push(self.effects.len() as f32);
         for fx in &self.effects {
             out.extend([
                 fx.kind as u8 as f32,
-                screen_x(fx.from.x),
+                if matches!(fx.kind, Impact::Death | Impact::Merge) {
+                    fx.from.x
+                } else {
+                    screen_x(fx.from.x)
+                },
                 screen_y(fx.from.y),
                 field_x(fx.x),
                 fx.age as f32,

@@ -151,7 +151,7 @@ pub struct Game {
     pub frame: u32,
     pub battle: Battle,
     pub metrics: Metrics,
-    pub effects: Vec<WallEffect>,
+    pub effects: Vec<CabinetEffect>,
     pub selected_ball: u32,
     pub flash: [u8; 4],
     pub contacts: [Vec2; 4],
@@ -282,7 +282,11 @@ impl Game {
             fx.age
                 < if matches!(
                     fx.kind,
-                    Impact::Death | Impact::Ultimate | Impact::Shatter | Impact::Jackpot
+                    Impact::Death
+                        | Impact::Ultimate
+                        | Impact::Shatter
+                        | Impact::Jackpot
+                        | Impact::DropFlight
                 ) {
                     48
                 } else {
@@ -346,11 +350,7 @@ impl Game {
         let waiting = self.balls.iter().position(|b| b.mode == Mode::Ready);
         let fire = input.plunge && !self.last.plunge && input.drag.is_none();
         let swivel = self.balls.iter().position(|b| b.mode == Mode::Swivel);
-        if fire && let Some(i) = swivel {
-            self.balls[i].fire_swivel();
-            self.handle(i, Hit::SwivelFire);
-        } else if ((input.manual_drop && !self.last.manual_drop)
-            || (input.plunge && !self.last.plunge && input.drag.is_none()))
+        if ((input.manual_drop && !self.last.manual_drop) || fire)
             && let Some(i) = self.manual_candidate()
         {
             let b = self.balls[i].clone();
@@ -360,6 +360,9 @@ impl Game {
                 DropKind::Tactical,
             );
             self.balls[i].mode = Mode::Deployed;
+        } else if fire && let Some(i) = swivel {
+            self.balls[i].fire_swivel();
+            self.handle(i, Hit::SwivelFire);
         }
         if let Some(i) = waiting
             && self.reload == 0
@@ -417,6 +420,10 @@ impl Game {
         let alarm = self.battle.danger;
         let casts = self.battle.casts;
         self.battle.step(self.wave, &mut self.rng);
+        for i in 0..self.battle.merges.len() {
+            let (x, target) = self.battle.merges[i];
+            self.effect(Impact::Merge, vec2(field_x(x), GROUND), target);
+        }
         if self.battle.casts > casts
             && self
                 .battle
@@ -436,8 +443,11 @@ impl Game {
             self.emit("Alarm", vec2(CAMP, GROUND), None);
         }
         for i in 0..self.battle.deaths.len() {
-            let (kind, x, allied_kill) = self.battle.deaths[i];
-            self.effect(Impact::Death, POD, x);
+            let (kind, x, allied_kill, rig, ally) = self.battle.deaths[i];
+            self.effect(Impact::Death, vec2(f32::from(rig), GROUND), x);
+            if ally {
+                continue;
+            }
             if matches!(kind, Kind::Guard | Kind::Troll) {
                 self.reward(Ammo::Standard, x);
             }
@@ -482,6 +492,10 @@ impl Game {
     /// Fixed exhibit inputs run through the same landing and ultimate systems as play.
     pub fn showcase_scene(&mut self, scene: u8) {
         *self = Self::new(19);
+        if scene >= 12 {
+            self.showcase_v20(scene - 12);
+            return;
+        }
         if scene >= 8 {
             self.showcase_v10(scene - 8);
             return;
@@ -569,6 +583,62 @@ impl Game {
         }
     }
 
+    fn showcase_v20(&mut self, index: u8) {
+        self.battle.reserve_showcase_roster(self.battle.quota);
+        self.wave = if index == 0 { 1 } else { 5 };
+        self.frame = 120;
+        for (kind, x) in [
+            (Kind::Ranger, 302.),
+            (Kind::Knight, 429.),
+            (Kind::Hexer, 590.),
+            (Kind::Guard, 505.),
+        ] {
+            self.battle.spawn(kind, x, 8., &self.modules);
+        }
+        self.battle.spawn(
+            if index == 0 {
+                Kind::Goblin
+            } else {
+                Kind::Troll
+            },
+            713.,
+            100.,
+            &self.modules,
+        );
+        self.balls[0].pips = 3;
+        self.balls[0].class = crate::Ultimate::Beam;
+        let mut card = self.balls[0].clone();
+        card.free(vec2(315., 155.), Vec2::default());
+        self.hero(
+            &card,
+            if index == 1 {
+                deployment_x(card.p.x)
+            } else {
+                360.
+            },
+            DropKind::Tactical,
+        );
+        let hero = self.battle.units.last_mut().unwrap();
+        hero.star = 2;
+        hero.fall = if index == 1 { 4 } else { 0 };
+        if index != 0 {
+            self.balls[0].free(if index == 1 { card.p } else { DROPS[2] }, Vec2::default());
+            self.plunger_ball_ready = false;
+        }
+        if index == 2 {
+            self.battle.units[1].slash = 7;
+            self.battle.units[1].veteran_rank = 1;
+            self.battle.units[3].hit_flash = 4;
+            self.battle.units[4].cooldown = 2;
+        }
+        if index == 3 {
+            self.battle.units.last_mut().unwrap().energy = 100.;
+            for _ in 0..26 {
+                self.battle.step(5, &mut self.rng);
+            }
+            self.strike(Impact::Heavy, DROPS[2]);
+        }
+    }
     fn showcase_v10(&mut self, index: u8) {
         self.showcase_v09(if index == 3 { 3 } else { 0 });
         self.balls = vec![Ball::new(1)];
@@ -800,27 +870,18 @@ impl Game {
         self.multiplier = level;
         self.metrics.max_multiplier = self.metrics.max_multiplier.max(level);
     }
-    fn minion_cap(&mut self) -> bool {
-        if self
-            .battle
-            .units
-            .iter()
-            .filter(|u| u.ally && u.tier == 0 && u.hp > 0.)
-            .count()
-            < 36
-        {
-            return false;
-        }
-        self.battle.banner = (self.battle.banner + 1).min(20);
-        true
+    fn regular_scale(&self, kind: Kind) -> f32 {
+        UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 3.6 } else { 0.64 }
     }
     fn unit(&mut self, kind: Kind, x: f32) -> Option<&mut Unit> {
-        if self.minion_cap() {
+        if self.battle.regular_count() >= 10 {
+            if let Some(target) = self.battle.merge_regular(kind, 0) {
+                self.effect(Impact::Merge, vec2(field_x(x), GROUND), target);
+            }
             return None;
         }
-        let scale =
-            UNIT_SCALE[self.multiplier as usize - 1] * if kind == Kind::Elite { 3.1 } else { 0.49 };
-        self.battle.spawn(kind, x, scale, &self.modules);
+        self.battle
+            .spawn(kind, x, self.regular_scale(kind), &self.modules);
         self.metrics.units += 1;
         self.battle.units.last_mut()
     }
@@ -832,7 +893,7 @@ impl Game {
         b.pips = (b.pips + u8::from(add)).min(3);
     }
     fn effect(&mut self, kind: Impact, from: Vec2, x: f32) {
-        self.effects.push(WallEffect {
+        self.effects.push(CabinetEffect {
             kind,
             from,
             x,
@@ -840,7 +901,8 @@ impl Game {
         });
     }
     fn strike(&mut self, kind: Impact, from: Vec2) {
-        let x = self.battle.wall_strike(kind);
+        let x = deployment_x(from.x);
+        self.battle.orbital_strike(kind, x);
         self.effect(kind, from, x);
         self.metrics.strikes += 1;
         if kind == Impact::Heavy {
@@ -958,7 +1020,7 @@ impl Game {
             }
             Hit::Meteor => {
                 let old = self.balls[ball].clone();
-                let x = self.battle.densest();
+                let x = deployment_x(old.p.x);
                 self.hero(&old, x, DropKind::Super);
                 self.balls[ball].mode = Mode::Deployed;
             }
@@ -1027,26 +1089,10 @@ impl Game {
             Module::Bumper => self.metrics.bumpers += 1,
             Module::Furnace => self.balls[i].capture(at),
             Module::Mortar => {
-                let x = self
-                    .battle
-                    .units
-                    .iter()
-                    .filter(|u| !u.ally)
-                    .map(|u| u.x)
-                    .max_by(f32::total_cmp)
-                    .unwrap_or(OUTPOST);
-                self.battle.shots.push(Shot {
-                    from: deployment_x(at.x),
-                    to: x,
-                    ally: true,
-                    ticks: 12,
-                    fan: 1,
-                    style: 5,
-                });
+                self.effect(Impact::Mortar, at, x);
                 self.battle.blast(x, 65., 24., 0);
             }
             Module::Frost => {
-                let x = self.battle.frontline();
                 for u in &mut self.battle.units {
                     if !u.ally && (u.x - x).abs() < 70. {
                         u.chill = 150;
@@ -1091,7 +1137,7 @@ impl Game {
                 self.charge(i, 2, true);
                 self.strike(Impact::Heavy, at);
                 if m == Module::Targets {
-                    self.battle.blast(OUTPOST, OUTPOST - CAMP + 30., 42., 0);
+                    self.battle.blast(x, 76., 64., 0);
                     self.metrics.barrages += 1;
                 }
                 if m == Module::Ward {
@@ -1110,7 +1156,7 @@ impl Game {
                 * match drop {
                     DropKind::Drain => 0.28,
                     DropKind::Super => 1.35,
-                    DropKind::Tactical => 3.4,
+                    DropKind::Tactical => 3.8,
                 }
                 * if b.ammo == Ammo::Gold { 1.2 } else { 1. },
             &self.modules,
@@ -1129,8 +1175,9 @@ impl Game {
         u.tier = tier as u8;
         u.traits = b.traits;
         u.fall = 30;
+        u.zone_drop = true;
         u.origin_y = match drop {
-            DropKind::Drain => 374.,
+            DropKind::Drain => 664.,
             DropKind::Super => screen_y(POD.y),
             DropKind::Tactical => screen_y(b.p.y),
         };
@@ -1138,6 +1185,7 @@ impl Game {
         let arrival = self.battle.units.pop().unwrap();
         if self.battle.merge_target(arrival.ultimate).is_some() {
             self.battle.arrivals.push(arrival);
+            self.effect(Impact::DropFlight, b.p, x);
         } else {
             self.battle.units.push(arrival);
         }
@@ -1163,20 +1211,24 @@ impl Game {
             self.balls.push(b);
             return;
         }
-        let x = if b.p.x < 55. {
-            CAMP + 36.
-        } else if b.p.x > 328. {
-            OUTPOST - 44.
-        } else {
-            self.battle.frontline().min(600.)
-        };
+        let x = deployment_x(b.p.x);
         if b.pips < 3 {
-            for member in 0..=b.pips {
-                let landing = (x - 6. * f32::from(member)).max(CAMP);
-                if let Some(recruit) = self.unit(b.binding.kind(), landing) {
-                    recruit.fall = 30;
-                    recruit.origin_y = screen_y(b.p.y);
-                }
+            if self.battle.regular_count() >= 10 {
+                self.battle.spawn(
+                    b.binding.kind(),
+                    x,
+                    self.regular_scale(b.binding.kind()),
+                    &self.modules,
+                );
+                let mut arrival = self.battle.units.pop().unwrap();
+                arrival.fall = 30;
+                arrival.zone_drop = true;
+                self.battle.arrivals.push(arrival);
+                self.effect(Impact::DropFlight, b.p, x);
+            } else if let Some(recruit) = self.unit(b.binding.kind(), x) {
+                recruit.fall = 30;
+                recruit.origin_y = screen_y(b.p.y);
+                recruit.zone_drop = true;
             }
         } else {
             self.hero(&b, x, DropKind::Drain);
@@ -1191,16 +1243,18 @@ impl Game {
 #[path = "game_tests.rs"]
 mod tests;
 
+pub const BRIDGE_SCALE: f32 = 672. / (OUTPOST - CAMP);
+
 pub fn deployment_x(x: f32) -> f32 {
-    678. + (x - 370.) * if x > 370. { 0.65 } else { 1.18 }
+    (CAMP + (screen_x(x) - 24.) / BRIDGE_SCALE).clamp(CAMP, OUTPOST)
 }
 pub fn screen_y(y: f32) -> f32 {
-    24. + (y - 48.) * 1.45
+    74. + (y - 48.) * 1.25
 }
 
 pub fn screen_x(x: f32) -> f32 {
-    460. + (x - 370.) * if x > 370. { 1.08 } else { 1.25 }
+    670. + (x - 370.) * if x > 370. { 1.14 } else { 1.8 }
 }
 pub fn field_x(x: f32) -> f32 {
-    550. + (x - CAMP) * 1.24
+    24. + (x - CAMP) * BRIDGE_SCALE
 }

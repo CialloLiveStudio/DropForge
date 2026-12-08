@@ -11,13 +11,25 @@ var halos:Array[Sprite2D]=[]
 var rift:Array[Sprite2D]=[]
 var charged:Sprite2D
 var wave:Sprite2D
-var units:Array[Sprite2D]=[]
+const Rig=preload("res://scripts/articulated_rig.gd")
+var units:Array[ArticulatedUnitRig]=[]
+var visible_units:=0
 var flashes:Array[Sprite2D]=[]
 var pulse:=ShaderMaterial.new()
 var flash:=ShaderMaterial.new()
 var add:=CanvasItemMaterial.new()
 
+func reserve_units(count:int)->void:
+	while units.size()<count:
+		var rig:=Rig.new()
+		rig.hide()
+		add_child(rig)
+		units.append(rig)
+
 func _ready()->void:
+	Rig.warm_parts()
+	# Ten elites, four heroes, and the entire final flag.
+	reserve_units(39)
 	sparks.resize(64)
 	speed.resize(64)
 	life.resize(64)
@@ -58,13 +70,13 @@ func update_effects()->void:
 		halos[i].visible=lit!=0 or s[SURGE_TIME]>0
 		halos[i].modulate.a=0.40 if lit else 0.20
 	charged.visible=s[7]>0
-	var split:=clampf(s[-2],536,1268)
+	var split:=clampf(s[-2],4,716)
 	for i in 2:
-		var width:=split-536 if i==0 else 1268-split
-		rift[i].position=Vector2(536+width/2 if i==0 else split+width/2,537)
+		var width:=split-4 if i==0 else 716-split
+		rift[i].position=Vector2(4+width/2 if i==0 else split+width/2,957)
 		rift[i].scale=Vector2(width,5)/rift[i].texture.get_size()
 	wave.visible=s[SURGE_TIME]>0
-	wave.position=Vector2(lerpf(548,1250,1-s[SURGE_TIME]/60),503)
+	wave.position=Vector2(lerpf(24,696,1-s[SURGE_TIME]/60),927)
 	var seen:=PackedInt32Array()
 	for i in int(s[11]):
 		var j:=17+9*i
@@ -97,41 +109,27 @@ func update_effects()->void:
 	for i in int(s[14]):
 		if int(s[burst+2]) in [12,22]:
 			for k in 6:
-				sparks[cursor]=Vector2(s[burst],514)
+				sparks[cursor]=Vector2(s[burst],936)
 				speed[cursor]=Vector2(k-2.5,-1-float(k%3)*0.7)
 				life[cursor]=12
 				cursor=(cursor+1)%life.size()
 		burst+=3
 	var extra:=unit_details(s)
-	while units.size()<int(s[12]):
-		var body:=Sprite2D.new()
-		add_child(body)
-		units.append(body)
-	for i in units.size():
+	var anim_start:=forge_offset(s)+5
+	var count:=int(s[12])
+	reserve_units(count)
+	for i in range(count,visible_units):units[i].hide()
+	for i in range(visible_units,count):units[i].show()
+	visible_units=count
+	for i in count:
 		var u:=units[i]
-		u.visible=i<int(s[12])
-		if not u.visible:continue
 		var j:=n+9*i
 		var kind:=int(s[j+2])
 		var tier:=int(s[j+5])
-		var rank_bonus:=maxf(0,s[extra+5*int(s[12])+7*i]-1)*0.025
-		registry.apply(u,kind,1.0+rank_bonus)
+		var anim:=anim_start+6*i
+		u.position=Vector2(s[j],s[j+1])
+		u.pose(kind,registry.heights[kind],s[j+3]>0,int(s[anim+2]),s[anim+3],s[anim+4],int(s[anim+5]),s[0]+i*13)
 		u.z_index=3 if tier>0 else 2
-		var stride:=absf(sin(s[j]*0.35))*1.8 if s[j+6]==0 and s[j+8]==0 else 0.0
-		u.position=Vector2(s[j],s[j+1]-stride)
-		var state:=extra+5*int(s[12])+7*i
-		if kind in [4,6,11]:u.position.y-=3+2*sin(s[0]*0.08+i)
-		if kind==10 and s[state+3]>0:
-			u.position.y-=12*sin(PI*s[state+3]/22)
-		u.position.x+=sin(s[0]*2.2+i)*minf(2,s[extra+5*i+3])
-		var cool:=s[forge_offset(s)+5+2*i]
-		var slash:=s[extra+5*i+4]
-		var dir:=1 if s[j+3]>0 else -1
-		var wind:=clampf((10-cool)/9,0,1) if cool>0 and cool<10 else 0.0
-		u.rotation=deg_to_rad(dir*(18*slash/6-14*wind+stride))
-		u.scale*=Vector2(1+0.035*stride-0.12*wind,1-0.025*stride+0.055*wind)
-		u.position.x+=dir*(slash*1.5-3*s[extra+5*i+3])
-		u.material=flash if s[extra+5*i+3]>0 else null
 
 	# Move the caster sprite along the slash path. The simulation reserves its safe return point.
 	var tail:=extra+12*int(s[12])
@@ -152,7 +150,7 @@ func _draw()->void:
 	var s:PackedFloat32Array=host.data
 	var c:=cabinet_offset(s)
 	var bats:=17+9*int(s[11])
-	var proj:=Vector2(1.25,1.45)
+	var proj:=Vector2(1.8,1.25)
 	for i in 3:
 		var j:=bats+4*i
 		var a:=Vector2(s[j],s[j+1])
@@ -178,18 +176,18 @@ func _draw()->void:
 	stamp("center_post",point(host.table.post),Vector2(22,15) if s[c+3]>0 else Vector2(8,5))
 	stamp("kickback",project_point(Vector2(32,465)),Vector2(16,17),Color.WHITE if s[c+4]>0 else STEEL)
 	for i in 2:
-		if not int(s[c+6])&(1<<i):stamp("supply_crate",Vector2([833,1021][i],511),Vector2(32,32))
+		if not int(s[c+6])&(1<<i):stamp("supply_crate",Vector2([300,484][i],938),Vector2(32,32))
 	draw_fortress(s,bays)
 	var rewards:=c+14+3*int(s[11])
 	for i in int(s[rewards]):
 		var n:=rewards+1+i*3
 		var t:=s[n+1]/54
-		var pos:=Vector2(s[n],508).lerp(Vector2(1150,66),t)-Vector2(0,38*sin(PI*t))
+		var pos:=Vector2(s[n],938).lerp(Vector2(650,38),t)-Vector2(0,38*sin(PI*t))
 		stamp("ball_t4",pos,Vector2(8,8))
 	var embers:=rewards+1+3*int(s[rewards])
 	for i in int(s[embers]):
 		var n:=embers+1+i*3
-		stamp("glow_crimson",Vector2(s[n],lerpf(s[n+1],524,pow(s[n+2]/20,1.5))),Vector2(12,27))
+		stamp("glow_crimson",Vector2(s[n],lerpf(s[n+1],946,pow(s[n+2]/20,1.5))),Vector2(12,27))
 	var j:=bays+24
 	var extra:=unit_details(s)
 	for i in int(s[12]):
@@ -197,14 +195,12 @@ func _draw()->void:
 		var ally:=s[j+3]>0
 		var tier:=int(s[j+5])
 		var status:=extra+5*i
-		if s[j+6]>0 and int(s[j+7]) in [1,TACTICAL_METEOR]:
-			var height:=clampf(pos.y-s[status+2],8,90)
+		if s[j+6]>0:
+			var height:=maxf(8,pos.y-s[status+2])
+			var beam_color:=ORANGE if pos.x>480 else MINT
+			draw_line(Vector2(pos.x,minf(664,s[status+2])),Vector2(pos.x,946),Color(beam_color,0.25),12)
 			stamp("glow_gold",pos-Vector2(0,height/2),Vector2(22,height))
 			stamp("slash_emerald",pos-Vector2(2,height/2),Vector2(12,height))
-		if s[status+4]>0 and int(s[j+2])==9:
-			stamp("slash_emerald",pos+Vector2(18,-20),Vector2(27,16))
-		if s[status+4]>0:
-			stamp("slash_emerald" if ally else "slash_crimson",pos+Vector2(12 if ally else -12,-10),Vector2(22,16))
 		if not tier and s[j+4]<0.65:
 			var size:=registry.heights[int(s[j+2])]/40.
 			var bar:=pos-Vector2(11*size,42*size+2)
@@ -214,8 +210,8 @@ func _draw()->void:
 	for i in int(s[13]):
 		var t:=1-s[j+2]/12
 		var style:=int(s[j+3])
-		var start:=Vector2(s[j],488)
-		var end:=Vector2(s[j+1],488)
+		var start:=Vector2(s[j],898)
+		var end:=Vector2(s[j+1],898)
 		if style in [7,8]:
 			stamp("rift",(start+end)/2,Vector2(maxf(2,start.distance_to(end)),3 if style==7 else 1.8),MINT)
 		else:
@@ -228,12 +224,12 @@ func _draw()->void:
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	for i in int(s[14]):
 		var extent:=maxf(8,s[j+1]*(1-s[j+2]/24))
-		stamp("glow_gold",Vector2(s[j],517),Vector2(extent*2,extent*0.55))
+		stamp("glow_gold",Vector2(s[j],945),Vector2(extent*2,extent*0.55))
 		j+=3
 	for i in life.size():
 		if life[i]>0:stamp("ball_t4",sparks[i],Vector2(2,3))
 	if s[-4]>0:
-		stamp("glow_emerald",Vector2(550+(36-s[-4])*15,501),Vector2(100,82))
+		stamp("glow_emerald",Vector2(24+(36-s[-4])*18,912),Vector2(100,82))
 	for i in int(s[11]):
 		j=17+9*i
 		var pos:=Vector2(s[j+1],s[j+2])
@@ -248,7 +244,7 @@ func _draw()->void:
 		if int(s[j+7])==0 and s[extra+12*int(s[12])]>0:
 			draw_ready_lane(pos,s[extra+12*int(s[12])+1])
 			pos.y-=1.5+1.5*sin(s[0]*0.08)
-		var size:=float(host.table.ball_radius)*2*Vector2(1.25,1.45)
+		var size:=float(host.table.ball_radius)*2*Vector2(1.8,1.25)
 		stamp("glow_emerald",pos,size*1.9,CLASS_COLORS[int(s[j+8])])
 		stamp("ball_shadow",pos+Vector2(2,3),size*1.6)
 		stamp("ball_t%d"%int(s[j+3]),pos,size*32/30)
@@ -266,7 +262,7 @@ func draw_ready_lane(seat:Vector2,age:float)->void:
 
 func draw_fortress(s:PackedFloat32Array,bays:int)->void:
 	var f:=forge_offset(s)
-	var recoil:=Vector3.ZERO
+
 	var angle:=s[f+3]
 	var at:=point(host.table.swivel)
 	draw_set_transform(at,angle,Vector2.ONE)
@@ -281,60 +277,62 @@ func draw_fortress(s:PackedFloat32Array,bays:int)->void:
 	for item in host.table.pops:
 		var pos:=point(item)
 		var squash:=s[bays+1]/14 if pos.distance_to(Vector2(s[bays+4],s[bays+5]))<2 else 0.0
-		stamp("module_%02d"%int(s[bays]),pos,Vector2(47+6*squash,52-7*squash))
+		var module:=int(s[bays])
+		var radius:float=[15,13,17][module]
+		var dimensions:=2*radius*Vector2(1.8,1.25)*(64.0/52.0)
+		stamp("module_%02d"%module,pos,dimensions+Vector2(6,-7)*squash)
 	for i in int(s[12]):
-		if s[f+6+2*i]>=0:
+		if s[f+6+6*i]>=0:
 			var j:=bays+24+9*i
 			var height:=registry.heights[int(s[j+2])]
 			var pos:=Vector2(s[j],s[j+1]-height*0.49)
 			draw_arc(pos,height*0.54,0,TAU,12,Color(RED,0.65),3)
-	var events:=f+5+2*int(s[12])
-	var mounts:=[Vector2(522,214),Vector2(522,463),Vector2(522,554)]
+	var events:=f+5+6*int(s[12])
 	for i in int(s[events]):
 		var j:=events+1+5*i
 		var kind:=int(s[j])
 		var age:=s[j+4]
-		var target:=Vector2(s[j+3],524 if kind>=3 else 502)
-		if kind==4 and age<14:
-			stamp("glow_gold",target,Vector2(180,120)*(1-age/14))
-		if kind==6:
-			label(157,434,"BANK CLEAR  /  JACKPOT",16,GOLD)
-			continue
-		if kind>=3:
-			shards(target,age)
-			if kind==5:shards(Vector2(s[j+1],s[j+2]),age)
-			continue
-		var barrel:=mini(kind,1)
-		var mount:Vector2=mounts[barrel]
-		var muzzle:=mount+Vector2(50,0).rotated(-0.22 if barrel==0 else 0.04)
-		var t:=age/18
-		recoil[barrel]=maxf(recoil[barrel],1-t)
-		draw_line(Vector2(s[j+1],s[j+2]),mount,Color(GOLD,(1-t)*0.7),2)
-		stamp("glow_gold",muzzle,Vector2(58,42)*(1-t))
+		var target:=Vector2(s[j+3],946)
+		var origin:=Vector2(target.x,s[j+2])
+		var t:=clampf(age/18,0,1)
 		if kind==0:
-			stamp("mortar_shell",muzzle.lerp(target,t)-Vector2(0,96*sin(PI*t)),Vector2(22,27))
-		else:
-			var end:=Vector2(1262,target.y-22)
-			draw_line(muzzle,end,Color(MINT,(1-t)*0.48),(10 if kind==1 else 25)*(1-t)+1)
-			draw_line(muzzle,end,Color(PAPER,1-t),2)
-		shards(target,age)
-	if s[-4]>0:
-		recoil.z=s[-4]/36
-		stamp("surge_wave",mounts[2]+Vector2(50+(36-s[-4])*14,-32),Vector2(84,110))
-	for k in 3:
-		draw_set_transform(mounts[k]-Vector2(recoil[k]*8,0),[-0.22,0.04,-0.12][k]+0.08*recoil[k],Vector2.ONE)
-		draw_texture_rect(tex(["mortar_barrel","pulse_barrel","shock_barrel"][k]),Rect2(-9,-16,61,32),false)
-	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+			draw_line(origin,target,Color(MINT,0.18*(1-t)),2)
+			stamp("mortar_shell",origin.lerp(target,t*t),Vector2(18,28))
+		elif kind in [1,2]:
+			draw_line(origin,target,Color(MINT,0.48*(1-t)),(14 if kind==1 else 38)*(1-t)+1)
+			draw_line(origin,target,Color(PAPER,1-t),2)
+			stamp("glow_emerald",target,Vector2(90,48)*(1-t))
+		elif kind==3:
+			shards(target,age,int(s[j+1]))
+		elif kind==5:
+			shards(Vector2(s[j+1],s[j+2]),age,-1)
+		elif kind==6:
+			label(302,412,"BANK CLEAR",15,GOLD)
+		elif kind==7:
+			var mote:=Vector2(s[j+1],936).lerp(target-Vector2(0,38),t)
+			stamp("glow_emerald",mote,Vector2(70,58)*(1-t*0.8))
+		elif kind==8 and age<30:
+			var landing:=age/30.0
+			draw_line(origin,target,Color(ORANGE if target.x>480 else MINT,0.30),8)
+			stamp("mortar_shell",origin.lerp(target,landing*landing),Vector2(22,37))
 
-func shards(at:Vector2,age:float)->void:
-	for i in 8:
+func shards(at:Vector2,age:float,body:int)->void:
+	for i in 10:
 		var t:=age/60.0
-		var vy:=105+17*(i%4)
-		var period:=2*vy/600.0
-		var u:=minf(t,period)
-		var y:float=-vy*u+300*u*u
-		if t>period:
-			u=minf(t-period,period*0.48)
-			y=-vy*0.48*u+300*u*u
-		var pos:=at+Vector2((i-3.5)*28*t,y)
-		stamp("shard",pos,Vector2(8,12),Color(0.36,0.40,0.45,1-age/48) if i%2 else Color(1,1,1,1-age/48))
+		var velocity:=150.0+9*(i%4)
+		var gravity:=1100.0
+		var flight:=2*velocity/gravity
+		var u:=t
+		for bounce in 2:
+			if u<flight:break
+			u-=flight
+			velocity*=0.48
+			flight*=0.48
+		u=minf(u,flight)
+		var pos:=at+Vector2((i-4.5)*22*t,-velocity*u+gravity*u*u/2)
+		draw_set_transform(pos,t*(i+2),Vector2.ONE)
+		var tint:=Color(1,1,1,maxf(0,1-age/48))
+		if body>=0 and i<2:
+			draw_texture_rect(Rig.part_texture(body,"torso" if i==0 else "weapon_arm"),Rect2(-23,-19,46,38),false,tint)
+		else:stamp("shard",Vector2.ZERO,Vector2(9,13),tint.darkened(0.64) if i%2 else tint)
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)

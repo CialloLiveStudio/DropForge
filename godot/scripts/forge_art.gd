@@ -10,7 +10,7 @@ const MINT := Color("#3DF5C8")
 const INK := Color("#071619")
 const PANEL := Color("#0F2A2F")
 const STEEL := Color("#829187")
-const ORANGE := Color("#FF8A3D")
+const ORANGE := Color("#FF8A2B")
 const GOLD := Color("#FFD875")
 const TIERS := [PAPER,Color("#62bcff"),Color("#d99aff"),GOLD]
 var host
@@ -48,18 +48,18 @@ func line(x:float,y:float,xx:float,yy:float,c:Color,w:float=1)->void:
 func point(v:Vector2)->Vector2:
 	return project_point(v)
 func project_point(v:Vector2)->Vector2:
-	return Vector2(460+(v.x-370)*(1.08 if v.x>370 else 1.25),24+(v.y-48)*1.45)
+	return Vector2(670+(v.x-370)*(1.14 if v.x>370 else 1.8),74+(v.y-48)*1.25)
 const AMMO_COLORS := [PAPER,GOLD,ORANGE]
 const AMMO_NAMES := ["铁","金","焰"]
 func cabinet_offset(s:PackedFloat32Array)->int:
 	return 53+9*int(s[11])+9*int(s[12])+4*int(s[13])+3*int(s[14])
 func card_rect(i:int)->Rect2:
-	return Rect2(580+i*213,240,198,132)
+	return Rect2(24+i*228,758,216,150)
 
 func jaunt_path(star:int,origin:float,x:float,radius:float)->PackedVector2Array:
-	var path:=PackedVector2Array([Vector2(origin,524)])
+	var path:=PackedVector2Array([Vector2(origin,946)])
 	for cut in 2+star:
-		path.append(Vector2(minf(1240,x+radius) if cut%2==0 else maxf(550,x-radius),503+cut*4))
+		path.append(Vector2(minf(696,x+radius) if cut%2==0 else maxf(24,x-radius),925+cut*4))
 	path.append(path[0])
 	return path
 

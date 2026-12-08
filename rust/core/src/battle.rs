@@ -7,7 +7,7 @@ pub const CAMP: f32 = 225.;
 pub const BASE_MELEE_CONTACT_X: f32 = CAMP + 8.;
 pub const OUTPOST: f32 = 780.;
 pub const CRATES: [f32; 2] = [453., 605.];
-pub const GROUND: f32 = 524.;
+pub const GROUND: f32 = 946.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
@@ -99,6 +99,9 @@ pub enum DropKind {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Unit {
+    pub veteran_rank: u8,
+    pub zone_drop: bool,
+    pub moving: bool,
     pub crystal: Option<usize>,
     pub id: u32,
     pub kind: Kind,
@@ -164,6 +167,7 @@ pub enum Archetype {
     BowEnemy,
     AxeEnemy,
     SiegeTroll,
+    PrismEnemy,
 }
 
 impl Unit {
@@ -196,7 +200,8 @@ impl Unit {
             Raider => Storm,
             Goblin => Grunt,
             Guard => ArmoredGuard,
-            Archer | Hexer => BowEnemy,
+            Archer => BowEnemy,
+            Hexer => PrismEnemy,
             Berserker => AxeEnemy,
             Troll => SiegeTroll,
         }
@@ -245,7 +250,8 @@ pub struct Burst {
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
     pub meteor_impact: bool,
-    pub deaths: Vec<(Kind, f32, bool)>,
+    pub merges: Vec<(f32, f32)>,
+    pub deaths: Vec<(Kind, f32, bool, u8, bool)>,
     pub bursts: Vec<Burst>,
     pub units: Vec<Unit>,
     pub shots: Vec<Shot>,
@@ -275,6 +281,7 @@ impl Battle {
             bursts: vec![],
             meteor_impact: false,
             deaths: vec![],
+            merges: vec![],
             units: vec![],
             shots: vec![],
             camp_hp,
@@ -301,7 +308,7 @@ impl Battle {
         self.next_spawn = 360;
     }
     fn quota(wave: usize) -> usize {
-        [8, 12, 15, 19, 34][wave - 1]
+        [7, 10, 12, 16, 25][wave - 1]
     }
     pub fn next_flag(&mut self, wave: usize) {
         self.elapsed = 0;
@@ -343,6 +350,9 @@ impl Battle {
             rally: false,
             siege: false,
             siege_windup: 0,
+            veteran_rank: 0,
+            zone_drop: false,
+            moving: false,
             crystal,
             shield: 0,
             burn: 0,
@@ -376,6 +386,34 @@ impl Battle {
             venom: 0,
         });
         self.next_id += 1;
+    }
+    pub(crate) fn regular_count(&self) -> usize {
+        self.units
+            .iter()
+            .filter(|u| u.ally && u.star == 0 && u.hp > 0.)
+            .count()
+    }
+    pub(crate) fn merge_regular(&mut self, kind: Kind, shield: u16) -> Option<f32> {
+        let recipient = self
+            .units
+            .iter_mut()
+            .filter(|u| u.kind == kind && u.star == 0 && u.hp > 0.)
+            .min_by_key(|u| (u.veteran_rank, u.id));
+        if let Some(u) = recipient {
+            if u.veteran_rank == 0 {
+                u.hp *= 1.3;
+                u.max_hp *= 1.3;
+                u.atk *= 1.3;
+            } else {
+                self.banner = (self.banner + 1).min(20);
+            }
+            u.veteran_rank = u.veteran_rank.saturating_add(1);
+            u.shield = u.shield.max(shield);
+            Some(u.x)
+        } else {
+            self.banner = (self.banner + 1).min(20);
+            None
+        }
     }
     pub fn frontline(&self) -> f32 {
         self.units
@@ -448,13 +486,12 @@ impl Battle {
         }
         impact
     }
-    pub(crate) fn wall_strike(&mut self, kind: Impact) -> f32 {
-        let front = self.frontline();
+    pub(crate) fn orbital_strike(&mut self, kind: Impact, front: f32) {
         let (damage, knockback, radius) = match kind {
             Impact::Mortar => (3., 2., 44.),
-            Impact::Pulse => (4., 0., f32::INFINITY),
-            Impact::Heavy => (28., 9., f32::INFINITY),
-            _ => unreachable!("only cannon impacts cause a wall strike"),
+            Impact::Pulse => (14., 0., 30.),
+            Impact::Heavy => (72., 9., 76.),
+            _ => unreachable!("expected an orbital support impact"),
         };
         for u in &mut self.units {
             if u.ally {
@@ -471,7 +508,6 @@ impl Battle {
                 u.x = (u.x + knockback).min(OUTPOST);
             }
         }
-        front
     }
     pub fn resonate(&mut self) {
         for unit in self.units.iter_mut().filter(|u| u.ally && u.hp > 0.) {
@@ -488,6 +524,7 @@ impl Battle {
     }
     pub fn step(&mut self, wave: usize, rng: &mut Rng) {
         for u in &mut self.units {
+            u.moving = false;
             u.hit_flash = u.hit_flash.saturating_sub(1);
             u.etched = u.etched.saturating_sub(1);
             u.slash = u.slash.saturating_sub(1);
@@ -507,7 +544,7 @@ impl Battle {
             let scale = if k == Troll {
                 152.
             } else {
-                (1.55 + 0.24 * wave as f32) * 2.1
+                (1.55 + 0.24 * wave as f32) * 2.4
             };
             self.spawn(k, OUTPOST, scale, &Modules::default());
             // Siege crews engage defenders and expend their ram at the gate.
@@ -652,11 +689,14 @@ impl Battle {
                 u.fall -= 1;
                 if u.fall == 0 {
                     let (x, drop, tier) = (u.x, u.drop, u.tier);
-                    if drop != DropKind::Drain {
+                    if u.zone_drop {
+                        if crate::field_x(x) < 240. {
+                            u.shield = 120;
+                        }
                         if drop == DropKind::Super {
                             u.frenzy = 300;
                         }
-                        self.meteor_landing(x, drop, tier);
+                        self.meteor_landing(x, tier);
                     } else {
                         self.bursts.push(Burst {
                             x,
@@ -668,6 +708,7 @@ impl Battle {
                 }
             }
         }
+        self.merges.clear();
         self.resolve_arrivals();
         let lethal = self.camp_hp <= 0. && self.fuses == 1;
         if lethal || (self.camp_hp < 50. && self.fuses == 2) {
@@ -697,8 +738,9 @@ impl Battle {
                 .any(|u| !u.ally && u.hp > 0. && u.x <= 365.);
         self.deaths.clear();
         self.units.retain(|u| {
-            if !u.ally && u.hp <= 0. {
-                self.deaths.push((u.kind, u.x, !u.cabinet_kill));
+            if u.hp <= 0. {
+                self.deaths
+                    .push((u.kind, u.x, !u.cabinet_kill, u.archetype() as u8, u.ally));
             }
             u.hp > 0.
         });
@@ -843,6 +885,7 @@ impl Battle {
             } else {
                 (goal - x).clamp(-speed, speed)
             };
+            self.units[i].moving = movement.abs() > 0.02;
             let proposed = x + movement + separation;
             self.units[i].x = if !ally && target.is_some() && dest <= x {
                 proposed.max(dest + range - 1.)
@@ -902,9 +945,7 @@ impl Battle {
         }
         self.units[i].energy = (self.units[i].energy + 6.).min(100.);
         self.units[i].cooldown = period;
-        if range <= 80. {
-            self.units[i].slash = 6;
-        }
+        self.units[i].slash = 12;
         if range > 80. && target.is_some() {
             self.shots.push(Shot {
                 from: x,
@@ -1074,10 +1115,12 @@ pub enum Impact {
     Ultimate,
     Shatter,
     Jackpot,
+    Merge,
+    DropFlight,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
-pub struct WallEffect {
+pub struct CabinetEffect {
     pub kind: Impact,
     pub from: crate::Vec2,
     pub x: f32,

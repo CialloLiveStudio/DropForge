@@ -6,14 +6,14 @@ fn main() {
         .unwrap_or(128u32);
     assert!(count > 0);
     println!(
-        "Strategy                 Seeds   Win %   Mean HP  Wall Strikes  Crystals Broken  Bank Clears   Heroes   Hero Ults  Avg Frame(ms)  Softlocks"
+        "Strategy                 Seeds   Win %   Mean HP  Orbital Hits  Crystals Broken  Bank Clears   Heroes   Hero Ults  Avg Frame(ms)  Softlocks"
     );
     let mut warnings = 0;
     for (strategy, name) in [
         (Strategy::NoFlipper, "No-Flipper"),
         (Strategy::BlindSpam, "Blind-Spam"),
         (Strategy::CasualHuman, "Casual-Human"),
-        (Strategy::Skilled, "Skilled-Pinball-V10"),
+        (Strategy::Skilled, "Skilled-Pinball-V20"),
     ] {
         let workers = (std::thread::available_parallelism().map_or(1, |n| n.get()) as u32)
             .min(count)
