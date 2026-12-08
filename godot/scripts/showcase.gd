@@ -1,12 +1,12 @@
 extends SceneTree
 
 const MAIN=preload("res://scenes/main.tscn")
-const OUTPUT:="res://../target/showcase_v07"
+const OUTPUT:="res://../target/showcase_v08"
 const FILES:=[
-	"01_art_deco_cabinet_overview.png",
-	"02_stained_glass_combat_clash.png",
-	"03_resonance_and_meteor_drop.png",
-	"04_art_deco_upgrade_modal.png",
+	"01_new_ball_ready_alert.png",
+	"02_ult_beam_and_jaunt_slash.png",
+	"03_ult_freeze_dome_shatter.png",
+	"04_starup_ascension_flag5.png",
 ]
 
 func _initialize()->void:
@@ -31,39 +31,13 @@ static func replay(game:Node)->void:
 	if not OS.has_feature("web") and DirAccess.make_dir_recursive_absolute(dir)!=OK:
 		tree.quit(1)
 		return
-	var saved:=[false,false,false,false]
-	for seed_value in 12:
-		game.seed_value=seed_value
-		game.restart()
-		for frame in 24000:
-			game.bridge.replay_step()
-			var s:PackedFloat32Array=game.bridge.snapshot()
-			var phase:=int(s[1])
-			var index:=-1
-			if not saved[0] and frame==95:index=0
-			if phase==1 and not saved[3]:index=3
-			if not saved[1] and phase==0 and int(s[2])==5 and int(s[12])>=12:
-				for i in int(s[12]):
-					var j:=53+9*int(s[11])+9*i
-					var details:int=game.play.unit_details(s)+5*i
-					if int(s[j+2])==9 and s[j]<625 and s[details+3]==0:index=1
-			if not saved[2] and phase==0 and s[game.SURGE_TIME]>0:
-				if s[game.MANUAL_DROP_READY]>0:game.bridge.request_manual_drop()
-				for i in int(s[12]):
-					var j:=53+9*int(s[11])+9*i
-					if int(s[j+7]) in [1,2] and int(s[j+6]) in [8,9,10]:index=2
-			if index>=0:
-				game.refresh(true)
-				saved[index]=await capture(tree,dir,index,frame)
-				if saved.all(func(ok):return ok):
-					tree.quit(0)
-					return
-			if phase==1:
-				game.bridge.replay_choose()
-				game.refresh(true)
-			if phase>=2:break
-	push_error("Incomplete showcase %s"%str(saved))
-	tree.quit(1)
+	for index in FILES.size():
+		game.bridge.showcase_scene(index)
+		game.refresh(true)
+		if not await capture(tree,dir,index,int(game.data[0])):
+			tree.quit(1)
+			return
+	tree.quit(0)
 
 static func capture(tree:SceneTree,dir:String,index:int,frame:int)->bool:
 	await tree.process_frame

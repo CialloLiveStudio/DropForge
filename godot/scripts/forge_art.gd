@@ -62,3 +62,10 @@ func cabinet_offset(s:PackedFloat32Array)->int:
 	return 53+9*int(s[11])+9*int(s[12])+4*int(s[13])+3*int(s[14])
 func card_rect(i:int)->Rect2:
 	return Rect2(227+i*172,207,162,130)
+
+func jaunt_path(star:int,origin:float,x:float,radius:float)->PackedVector2Array:
+	var path:=PackedVector2Array([Vector2(origin,487)])
+	for cut in 2+star:
+		path.append(Vector2(minf(790,x+radius) if cut%2==0 else maxf(170,x-radius),463+cut*4))
+	path.append(path[0])
+	return path

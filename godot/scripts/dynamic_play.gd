@@ -116,7 +116,7 @@ func update_effects()->void:
 		var factor:=1.0
 		if tier>0:
 			key="hero_t%d"%tier
-			factor=1.8
+			factor=1.8+0.19*maxf(0,s[extra+5*int(s[12])+7*i]-1)
 		elif ally and kind in [3,12,13]:key="ally_archer"
 		elif ally and kind in [2,11,14,17]:key="ally_guard"
 		elif kind==9:
@@ -131,7 +131,20 @@ func update_effects()->void:
 		u.z_index=3 if tier>0 else 2
 		var stride:=absf(sin(s[j]*0.35))*1.8 if s[j+6]==0 and s[j+8]==0 else 0.0
 		u.position=Vector2(s[j],s[j+1]-17*u.scale.y-stride)
+		var state:=extra+5*int(s[12])+7*i
+		if int(s[state+1])==2 and s[state+3]>0:
+			u.position.y-=12*sin(PI*s[state+3]/22)
 		u.material=flash if s[extra+5*i+3]>0 else null
+
+	# Move the caster sprite along the slash path. The simulation reserves its safe return point.
+	var tail:=extra+12*int(s[12])
+	for k in int(s[tail+3]):
+		var z:=tail+4+8*k
+		if int(s[z])!=1 or int(s[z+7])<0:continue
+		var path:=jaunt_path(int(s[z+1]),s[z+2],s[z+3],s[z+4])
+		var progress:=(1-s[z+5]/s[z+6])*(path.size()-1)
+		var j:=mini(int(progress),path.size()-2)
+		units[int(s[z+7])].position=path[j].lerp(path[j+1],fmod(progress,1))
 
 func unit_details(s:PackedFloat32Array)->int:
 	var rewards:=cabinet_offset(s)+14+3*int(s[11])
@@ -202,11 +215,11 @@ func _draw()->void:
 			stamp("slash_emerald",pos-Vector2(2,height/2),Vector2(12,height))
 		if s[status+4]>0:
 			stamp("slash_emerald" if ally else "slash_crimson",pos+Vector2(12 if ally else -12,-10),Vector2(22,16))
-		if tier or s[j+4]<0.96 or int(s[j+2]) in [6,9]:
+		if not tier and s[j+4]<0.65:
 			var size:=units[i].scale.x
 			var bar:=pos-Vector2(11*size,42*size+2)
-			box(bar.x,bar.y,22*size,2,INK)
-			box(bar.x,bar.y,22*size*clampf(s[j+4],0,1),2,MINT if ally else RED)
+			box(bar.x,bar.y,22*size,1.5,INK)
+			box(bar.x,bar.y,22*size*clampf(s[j+4],0,1),1.5,STEEL if ally else Color("#a37976"))
 		j+=9
 	for i in int(s[13]):
 		var t:=1-s[j+2]/12
@@ -233,6 +246,27 @@ func _draw()->void:
 			draw_arc(point(host.table.saucer),15,-PI/2,-PI/2+TAU*hold,18,GOLD,1.2)
 		for k in range(1,tail.size()):
 			draw_line(tail[k-1],tail[k],Color(MINT,0.06+k*0.055),1+k*0.4)
+		if int(s[j+7])==0 and s[extra+12*int(s[12])]>0:
+			draw_ready_lane(pos,s[extra+12*int(s[12])+1])
+			pos.y-=1.5+1.5*sin(s[0]*0.08)
 		var size:=float(host.table.ball_radius)*2*Vector2(0.65 if pos.x>678 else 1.18,0.805)
 		stamp("ball_shadow",pos+Vector2(2,3),size*1.6)
 		stamp("ball_t%d"%int(s[j+3]),pos,size*32/30)
+
+func draw_ready_lane(seat:Vector2,age:float)->void:
+	var breath:=0.5+0.5*cos(age*0.08)
+	box(seat.x-8,seat.y-155,16,153,Color(MINT.lerp(GOLD,breath),0.12+0.1*breath))
+	stamp("glow_emerald",seat-Vector2(0,75),Vector2(21,152),Color(1,1,1,0.48+0.3*breath))
+	stamp("glow_gold",seat-Vector2(0,57),Vector2(16,125))
+	for i in 4:
+		stamp("plunger_chevron",seat-Vector2(0,16+fmod(age*0.73+i*33,132)),Vector2(15,9))
+	stamp("glow_gold",seat,Vector2.ONE*(27+9*breath))
+	if age<33:
+		draw_arc(seat,6+age*0.75,0,TAU,32,Color(GOLD,1-age/33),2)
+	var seam_y:=332-fmod(age*1.35,210)
+	stamp("glow_gold",Vector2(704,seam_y),Vector2(8,64))
+	var badge:=PackedVector2Array([Vector2(563,375),Vector2(691,375),Vector2(697,381),Vector2(697,388),Vector2(691,394),Vector2(563,394),Vector2(557,388),Vector2(557,381)])
+	draw_colored_polygon(badge,INK)
+	badge.append(badge[0])
+	draw_polyline(badge,BRASS.lerp(GOLD,breath),1.4)
+	label(564,389,"新球就绪 · [SPACE] 发射",11,GOLD)

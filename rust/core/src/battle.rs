@@ -1,4 +1,5 @@
 use crate::game::{Modules, Rng};
+use crate::ultimate::*;
 use Kind::*;
 use serde::Serialize;
 
@@ -54,10 +55,10 @@ impl Kind {
         };
         Stats {
             hp,
-            atk,
-            speed,
+            atk: atk / 0.65,
+            speed: speed * 0.65,
             range,
-            period,
+            period: (period as f32 / 0.65).round() as u16,
             armor,
         }
     }
@@ -116,6 +117,15 @@ pub struct Unit {
     pub slash: u8,
     pub frenzy: u16,
     pub quality: f32,
+    pub star: u8,
+    pub ultimate: Ultimate,
+    pub energy: f32,
+    pub charge: u8,
+    pub aim: f32,
+    pub ascension: u8,
+    pub frozen: u16,
+    pub etched: u8,
+    pub overcharged: bool,
     pub speed: f32,
     pub period: u16,
     volley: u8,
@@ -168,6 +178,10 @@ pub struct Battle {
     pub remaining: usize,
     pub elapsed: u32,
 
+    pub zones: Vec<Zone>,
+    pub arrivals: Vec<Unit>,
+    pub star_ups: u32,
+    pub casts: u32,
     next_spawn: u32,
     spawned: usize,
     next_id: u32,
@@ -191,10 +205,18 @@ impl Battle {
             crates: [12.; 2],
             remaining: quota,
             elapsed: 0,
+            zones: vec![],
+            arrivals: vec![],
+            star_ups: 0,
+            casts: 0,
             next_spawn: 0,
             spawned: 0,
             next_id: 0,
         }
+    }
+    pub(crate) fn reserve_showcase_roster(&mut self, n: usize) {
+        self.spawned = n;
+        self.next_spawn = 360;
     }
     fn quota(wave: usize) -> usize {
         [8, 12, 15, 19, 34][wave - 1]
@@ -251,6 +273,15 @@ impl Battle {
             slash: 0,
             frenzy: 0,
             quality: 1.,
+            star: 0,
+            ultimate: Ultimate::Slam,
+            energy: 0.,
+            charge: 0,
+            aim: x,
+            ascension: 0,
+            frozen: 0,
+            etched: 0,
+            overcharged: false,
             speed: s.speed,
             period: s.period,
             volley: 1,
@@ -317,6 +348,7 @@ impl Battle {
     pub fn step(&mut self, wave: usize, rng: &mut Rng) {
         for u in &mut self.units {
             u.hit_flash = u.hit_flash.saturating_sub(1);
+            u.etched = u.etched.saturating_sub(1);
             u.slash = u.slash.saturating_sub(1);
             u.cabinet_kill = u.hp <= 0.;
         }
@@ -332,7 +364,7 @@ impl Battle {
                 roster[self.spawned % roster.len()]
             };
             let scale = if k == Troll {
-                142.
+                152.
             } else {
                 (1.55 + 0.24 * wave as f32) * 2.1
             };
@@ -345,13 +377,13 @@ impl Battle {
                 ram.siege = true;
                 ram.max_hp = 1960. + 420. * wave as f32;
                 ram.hp = ram.max_hp;
-                ram.speed = 115.;
+                ram.speed = 115. * 0.65;
                 ram.atk = 40.;
-                ram.period = 35;
+                ram.period = 54;
             }
             if wave <= 4 {
                 let enemy = self.units.last_mut().unwrap();
-                enemy.max_hp *= 0.75 * 0.73;
+                enemy.max_hp *= 0.64;
                 enemy.hp = enemy.max_hp;
             }
             self.spawned += 1;
@@ -413,7 +445,11 @@ impl Battle {
                 }
             }
         }
+        self.step_zones();
         for i in 0..self.units.len() {
+            if self.hero_step(i) {
+                continue;
+            }
             let u = &mut self.units[i];
             if u.fall > 0 {
                 continue;
@@ -439,7 +475,7 @@ impl Battle {
                             fan: 1,
                         });
                         if self.invulnerable == 0 {
-                            self.camp_hp = (self.camp_hp - 8.).max(0.);
+                            self.camp_hp = (self.camp_hp - 7.5).max(0.);
                         }
                     }
                 }
@@ -456,19 +492,10 @@ impl Battle {
                 if u.fall == 0 {
                     let (x, drop, tier) = (u.x, u.drop, u.tier);
                     if drop != DropKind::Drain {
-                        self.meteor_impact = true;
-                        let (radius, damage, stun) = if drop == DropKind::Super {
+                        if drop == DropKind::Super {
                             u.frenzy = 300;
-                            (82., 68., 90)
-                        } else {
-                            (64., 40., 60)
-                        };
-                        self.blast(x, radius, damage * tier as f32, 0);
-                        for enemy in &mut self.units {
-                            if !enemy.ally && (enemy.x - x).abs() <= radius {
-                                enemy.stun = enemy.stun.max(stun);
-                            }
                         }
+                        self.meteor_landing(x, drop, tier);
                     } else {
                         self.bursts.push(Burst {
                             x,
@@ -480,6 +507,7 @@ impl Battle {
                 }
             }
         }
+        self.resolve_arrivals();
         let lethal = self.camp_hp <= 0. && self.fuses == 1;
         if lethal || (self.camp_hp < 50. && self.fuses == 2) {
             if lethal {
@@ -554,6 +582,10 @@ impl Battle {
             .enumerate()
             .filter(|(_, t)| {
                 t.ally != u.ally
+                    && !self
+                        .zones
+                        .iter()
+                        .any(|z| z.kind == Ultimate::Jaunt && z.owner == t.id)
                     && t.hp > 0.
                     && t.fall == 0
                     && (u.ally || t.x <= u.x + 22.)
@@ -611,7 +643,9 @@ impl Battle {
                     1.
                 })
                 * (if affix & 512 != 0 { 1.4 } else { 1. })
-                * (if u.poison.is_empty() && u.chill == 0 {
+                * (if u.etched > 0 {
+                    0.45
+                } else if u.poison.is_empty() && u.chill == 0 {
                     1.
                 } else {
                     0.7
@@ -670,6 +704,7 @@ impl Battle {
         if affix & 8 != 0 && k != Sapper {
             self.blast(dest, 35., power * 0.4, 0);
         }
+        self.units[i].energy = (self.units[i].energy + 6.).min(100.);
         self.units[i].cooldown = period;
         if range <= 80. {
             self.units[i].slash = 6;
@@ -688,7 +723,7 @@ impl Battle {
             self.units[i].hp = 0.;
         }
         if let Some(j) = target {
-            let hit = |t: &mut Unit| {
+            let mut hit = |t: &mut Unit| {
                 let armor = if affix & 16 != 0 || k == Ranger {
                     0.
                 } else {
@@ -698,13 +733,30 @@ impl Battle {
                     t.chill = 90;
                 }
                 t.hit_flash = 3;
-                t.hp -= (if (t.traits | t.aura) & 2 != 0 {
+                let damage = (if (t.traits | t.aura) & 2 != 0 {
                     0.75
                 } else {
                     1.
                 }) * power
                     * (1. - armor)
                     * (if t.shield > 0 { 0.45 } else { 1. });
+                let mut damage = damage.max(0.);
+                if t.ally {
+                    for z in &mut self.zones {
+                        if z.kind == Ultimate::Dome && (t.x - z.x).abs() <= z.radius {
+                            let blocked = damage.min(z.absorb);
+                            z.absorb -= blocked;
+                            damage -= blocked;
+                        }
+                    }
+                }
+                t.hp -= damage;
+                if damage > 0. {
+                    t.energy = (t.energy + 3.).min(100.);
+                }
+                if range <= 80. {
+                    t.x = (t.x + (dest - x).signum() * 1.8).clamp(CAMP, OUTPOST);
+                }
                 t.poison.extend(std::iter::repeat_n(180, venom as usize));
                 if k == Troll {
                     t.x = (t.x - if t.kind == Knight { 5. } else { 28. }).max(CAMP);

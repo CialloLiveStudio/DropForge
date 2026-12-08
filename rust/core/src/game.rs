@@ -119,6 +119,9 @@ pub struct Game {
     pub power: f32,
     pub save: u16,
     pub reload: u16,
+    pub plunger_ball_ready: bool,
+    pub new_ball_alert_timer: u32,
+    pub ammo_reload_just_triggered: bool,
     pub magazine: std::collections::VecDeque<Ammo>,
     pub emergency: u16,
     pub milestones: u8,
@@ -174,6 +177,9 @@ impl Game {
             power: 0.,
             save: 0,
             reload: 0,
+            plunger_ball_ready: true,
+            new_ball_alert_timer: 0,
+            ammo_reload_just_triggered: true,
             magazine: [Ammo::Standard; 3].into(),
             emergency: 0,
             milestones: 0,
@@ -221,6 +227,7 @@ impl Game {
     pub fn set_pull(&mut self, power: f32) {
         if self.phase == Phase::Battle && self.balls.iter().any(|b| b.mode == Mode::Ready) {
             self.power = power.clamp(0., 1.);
+            self.plunger_ball_ready = false;
             self.last.plunge = true;
         }
     }
@@ -240,12 +247,20 @@ impl Game {
         self.phase = Phase::Battle;
         self.milestones = 0;
         self.battle.next_flag(self.wave);
+        self.chamber();
         true
     }
     pub fn step(&mut self, input: Input) -> &[Event] {
         self.events.clear();
         if self.phase != Phase::Battle {
             return &self.events;
+        }
+        self.ammo_reload_just_triggered = self.frame == 0;
+        if self.ammo_reload_just_triggered {
+            self.emit("BallReady", FEED, None);
+        }
+        if self.plunger_ball_ready {
+            self.new_ball_alert_timer += 1;
         }
         self.frame += 1;
         self.surge_age_left = self.surge_age_left.saturating_sub(1);
@@ -314,6 +329,7 @@ impl Game {
             && self.reload == 0
         {
             if input.plunge {
+                self.plunger_ball_ready = false;
                 self.power = input.drag.unwrap_or(self.power + 1. / 48.).clamp(0., 1.);
                 self.balls[i].p.y = FEED.y + 22. * self.power;
             } else if self.last.plunge {
@@ -415,6 +431,80 @@ impl Game {
         }
         &self.events
     }
+    /// Fixed exhibit inputs run through the same landing and ultimate systems as play.
+    pub fn showcase_scene(&mut self, scene: u8) {
+        *self = Self::new(19);
+        if scene == 0 {
+            for _ in 0..15 {
+                self.step(Input::default());
+            }
+            return;
+        }
+        self.balls.clear();
+        self.reload = 270;
+        self.plunger_ball_ready = false;
+        self.wave = if scene == 3 { 5 } else { 3 };
+        self.battle = Battle::new(self.wave, 86.);
+        self.battle.banner = 3;
+        for i in 0..9 {
+            self.battle.spawn(
+                [Kind::Guard, Kind::Archer, Kind::Berserker][i % 3],
+                540. + 23. * i as f32,
+                12.,
+                &self.modules,
+            );
+        }
+        self.battle.reserve_showcase_roster(9);
+        for i in 0..7 {
+            self.battle.spawn(
+                [Kind::Vanguard, Kind::Knight, Kind::Ranger][i % 3],
+                305. + 21. * i as f32,
+                2.,
+                &self.modules,
+            );
+        }
+        let traits = match scene {
+            1 => [16, 128],
+            2 => [32, 64],
+            _ => [8, 4],
+        };
+        for (i, affix) in traits.into_iter().enumerate() {
+            let mut ball = Ball::new(100 + i as u32);
+            ball.points = 22;
+            ball.traits = affix;
+            self.hero(&ball, 350. + 128. * i as f32, DropKind::Drain);
+            let hero = self.battle.units.last_mut().unwrap();
+            hero.fall = 0;
+            let scale = if scene == 3 && i == 0 { 1.5 } else { 2.15 };
+            hero.max_hp *= scale;
+            hero.hp = hero.max_hp;
+            hero.atk *= scale;
+            hero.star = 3;
+            hero.energy = 100.;
+            if scene == 3 && i == 0 {
+                hero.star = 2;
+                hero.energy = 0.;
+            }
+        }
+        for u in self.battle.units.iter_mut().filter(|u| !u.ally) {
+            u.cooldown = 300;
+        }
+        if scene == 3 {
+            let mut ball = Ball::new(110);
+            ball.traits = 8;
+            self.hero(&ball, 560., DropKind::Super);
+        }
+        for _ in 0..if scene == 3 {
+            33
+        } else if scene == 2 {
+            218
+        } else {
+            29
+        } {
+            self.step(Input::default());
+        }
+    }
+
     fn chamber(&mut self) {
         if self.reload != 0 || !self.balls.is_empty() {
             return;
@@ -429,6 +519,10 @@ impl Game {
                 _ => {}
             }
             self.balls.push(b);
+            self.plunger_ball_ready = true;
+            self.new_ball_alert_timer = 0;
+            self.ammo_reload_just_triggered = true;
+            self.emit("BallReady", FEED, None);
         }
     }
     fn reward(&mut self, ammo: Ammo, x: f32) {
@@ -490,14 +584,14 @@ impl Game {
         self.multiplier = level;
         self.metrics.max_multiplier = self.metrics.max_multiplier.max(level);
     }
-    fn at_cap(&mut self, hero: bool) -> bool {
+    fn minion_cap(&mut self) -> bool {
         if self
             .battle
             .units
             .iter()
-            .filter(|u| u.ally && (u.tier > 0) == hero && u.hp > 0.)
+            .filter(|u| u.ally && u.tier == 0 && u.hp > 0.)
             .count()
-            < if hero { 8 } else { 36 }
+            < 36
         {
             return false;
         }
@@ -505,7 +599,7 @@ impl Game {
         true
     }
     fn unit(&mut self, kind: Kind, x: f32) -> Option<&mut Unit> {
-        if self.at_cap(false) {
+        if self.minion_cap() {
             return None;
         }
         let scale =
@@ -562,7 +656,7 @@ impl Game {
                     for _ in 0..2 {
                         self.unit(Kind::Elite, CAMP + 12.);
                     }
-                    self.battle.camp_hp = (self.battle.camp_hp + 12.).min(100.);
+                    self.battle.camp_hp = (self.battle.camp_hp + 18.).min(100.);
                     self.metrics.skills += 1;
                     self.emit("Skill", LANES[i], Some(CAMP + 12.));
                 } else {
@@ -641,6 +735,8 @@ impl Game {
         b.hit_delay = 29;
         b.points = b.points.saturating_add(1);
         b.traits |= m.affix();
+        let count = &mut b.absorbed[m.affix().trailing_zeros() as usize];
+        *count = count.saturating_add(1);
         self.flash[bay] = 14;
         self.contacts[bay] = at;
         self.post_hits += 1;
@@ -732,22 +828,6 @@ impl Game {
         }
     }
     fn hero(&mut self, b: &Ball, x: f32, drop: DropKind) {
-        if self.at_cap(true) {
-            if drop == DropKind::Drain {
-                return;
-            }
-            // Fold the lowest-grade veteran into the banner to make room for the meteor.
-            let veteran = self
-                .battle
-                .units
-                .iter()
-                .enumerate()
-                .filter(|(_, u)| u.ally && u.tier > 0 && u.hp > 0.)
-                .min_by_key(|(_, u)| (u.tier, u.id))
-                .unwrap()
-                .0;
-            self.battle.units.remove(veteran);
-        }
         let tier = b.tier();
         self.battle.spawn(
             Kind::Elite,
@@ -765,6 +845,8 @@ impl Game {
         if b.ammo == Ammo::Gold {
             u.quality = 1.2;
         }
+        u.star = 1;
+        u.ultimate = crate::Ultimate::primary(b);
         u.tier = tier as u8;
         u.traits = b.traits;
         u.fall = 30;
@@ -774,6 +856,12 @@ impl Game {
             DropKind::Tactical => screen_y(b.p.y),
         };
         u.drop = drop;
+        let arrival = self.battle.units.pop().unwrap();
+        if self.battle.merge_target(arrival.ultimate).is_some() {
+            self.battle.arrivals.push(arrival);
+        } else {
+            self.battle.units.push(arrival);
+        }
         self.metrics.heroes += 1;
         self.metrics.tier_sum += tier as u32;
         match drop {

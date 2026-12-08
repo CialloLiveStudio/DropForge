@@ -1,4 +1,5 @@
 use super::*;
+use crate::Ultimate;
 use crate::pilot::{Pilot, Strategy};
 
 #[test]
@@ -244,7 +245,7 @@ fn snapshot_matches_simulation() {
     g.handle(0, Hit::Pop(0));
     let mut v = vec![];
     g.pack(&mut v);
-    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 5 + 32);
+    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 12 + 36);
     assert_eq!(
         &v[17..24],
         &[1., screen_x(FEED.x), screen_y(FEED.y), 1., 1., 1., 1.]
@@ -267,7 +268,7 @@ fn perf_smoke() {
                 b.free(POPS[i] + vec2(0., -25.), vec2(50., 160.));
             }
         }
-        for (ally, hero, n) in [(true, false, 36), (true, true, 8), (false, false, 10)] {
+        for (ally, hero, n) in [(true, false, 36), (true, true, 4), (false, false, 10)] {
             let count = g
                 .battle
                 .units
@@ -282,8 +283,21 @@ fn perf_smoke() {
                     &g.modules,
                 );
                 if hero {
-                    g.battle.units.last_mut().unwrap().tier = 3;
+                    let u = g.battle.units.last_mut().unwrap();
+                    u.tier = 3;
+                    u.star = 3;
+                    u.ultimate = [
+                        Ultimate::Beam,
+                        Ultimate::Frost,
+                        Ultimate::Dome,
+                        Ultimate::Venom,
+                    ][i];
                 }
+            }
+        }
+        if frame % 60 == 0 {
+            for h in g.battle.units.iter_mut().filter(|u| u.star > 0) {
+                h.energy = 100.;
             }
         }
         while g.battle.shots.len() < 30 {
@@ -494,8 +508,11 @@ fn excess_deployments_stack_banner_without_changing_veterans() {
     let b = g.balls[0].clone();
     for _ in 0..30 {
         g.hero(&b, CAMP, DropKind::Drain);
+        for _ in 0..30 {
+            g.battle.resolve_arrivals();
+        }
     }
-    assert_eq!((g.battle.units.len(), g.battle.banner), (44, 20));
+    assert_eq!((g.battle.units.len(), g.battle.banner), (40, 19));
 }
 
 #[test]
@@ -981,4 +998,149 @@ fn test_casual_human_pilot_deterministic() {
         )
     }
     assert_eq!(replay(), replay());
+}
+
+#[test]
+fn test_new_ball_ready_alert_lifecycle() {
+    let mut game = Game::new(7);
+    assert!(game.plunger_ball_ready && game.ammo_reload_just_triggered);
+    assert!(
+        game.step(Input::default())
+            .iter()
+            .any(|e| e.kind == "BallReady")
+    );
+    game.step(Input {
+        plunge: true,
+        ..Input::default()
+    });
+    assert!(!game.plunger_ball_ready && !game.ammo_reload_just_triggered);
+    game.step(Input::default());
+    game.balls.clear();
+    game.reload = 270;
+    for _ in 1..270 {
+        game.step(Input::default());
+        assert!(!game.plunger_ball_ready);
+    }
+    game.step(Input::default());
+    assert!(game.plunger_ball_ready && game.ammo_reload_just_triggered);
+    assert_eq!(game.new_ball_alert_timer, 0);
+    game.step(Input::default());
+    assert!(game.plunger_ball_ready && !game.ammo_reload_just_triggered);
+    game.balls.clear();
+    game.magazine.clear();
+    game.emergency = 599;
+    game.step(Input::default());
+    assert!(game.ammo_reload_just_triggered);
+}
+#[test]
+fn test_primary_trait_counts_and_default() {
+    let mut g = Game::new(0);
+    assert_eq!(Ultimate::primary(&g.balls[0]), Ultimate::Slam);
+    for _ in 0..3 {
+        g.balls[0].hit_delay = 0;
+        g.handle(0, Hit::Pop(0));
+    }
+    let mut b = g.balls[0].clone();
+    assert_eq!(b.absorbed[0], 3);
+    b.traits |= 16;
+    b.absorbed[4] = 4;
+    assert_eq!(Ultimate::primary(&b), Ultimate::Beam);
+}
+#[test]
+fn test_hero_cap_four_merge_starup_and_overcharge() {
+    let mut g = Game::new(19);
+    let mut ball = g.balls[0].clone();
+    for affix in [16, 1, 8, 32] {
+        ball.traits = affix;
+        g.hero(&ball, CAMP, DropKind::Drain);
+    }
+    let base = g.battle.units[0].max_hp;
+    ball.traits = 16;
+    for rank in 2..=3 {
+        g.battle.units[0].hp = 1.;
+        g.hero(&ball, CAMP, DropKind::Super);
+        for _ in 0..30 {
+            g.battle.resolve_arrivals();
+        }
+        let h = &g.battle.units[0];
+        assert!(g.battle.meteor_impact);
+        assert_eq!((h.star, h.hp), (rank, h.max_hp));
+        assert!((h.hp - base * if rank == 2 { 1.5 } else { 2.15 }).abs() < 0.001);
+    }
+    for _ in 0..6 {
+        g.hero(&ball, CAMP, DropKind::Drain);
+        for _ in 0..30 {
+            g.battle.resolve_arrivals();
+        }
+    }
+    for h in &mut g.battle.units {
+        assert_eq!(h.star, 3);
+        h.hp = h.max_hp * 0.5;
+        h.energy = 75.;
+    }
+    g.battle.units[2].energy = 0.;
+    g.hero(&ball, CAMP, DropKind::Drain);
+    for _ in 0..30 {
+        g.battle.resolve_arrivals();
+    }
+    assert_eq!((g.battle.units.len(), g.battle.banner), (4, 1));
+    assert_eq!(g.battle.units[2].energy, 100.);
+    assert!(
+        g.battle
+            .units
+            .iter()
+            .all(|u| (u.hp / u.max_hp - 0.85).abs() < 0.001)
+    );
+}
+#[test]
+fn test_six_hero_ultimates_telegraph_and_effects() {
+    use Ultimate::*;
+    for (scene, pair) in [(1, [Beam, Jaunt]), (2, [Frost, Dome])] {
+        let mut g = Game::new(19);
+        g.showcase_scene(scene);
+        for kind in pair {
+            assert!(
+                g.battle.zones.iter().any(|z| z.kind == kind),
+                "missing {kind:?}"
+            );
+        }
+    }
+    for kind in [Beam, Jaunt, Slam, Frost, Dome, Venom] {
+        let mut g = Game::new(5);
+        let b = g.balls[0].clone();
+        g.hero(&b, 500., DropKind::Drain);
+        let h = &mut g.battle.units[0];
+        h.fall = 0;
+        h.star = 3;
+        h.ultimate = kind;
+        h.energy = 100.;
+        h.hp *= 0.5;
+        let hp = h.hp;
+        g.battle.spawn(Kind::Guard, 530., 20., &g.modules);
+        let initial = g.battle.units[1].hp;
+        for tick in 0..=21 {
+            assert!(g.battle.hero_step(0));
+            assert_eq!(g.battle.units[0].charge, 21 - tick);
+            assert_eq!(g.battle.casts, u32::from(tick == 21));
+        }
+        g.battle.step_zones();
+        let z = g.battle.zones[0];
+        assert_eq!((z.kind, z.star), (kind, 3));
+        match kind {
+            Dome => {
+                assert!(g.battle.units[0].hp > hp && z.absorb > 0.);
+            }
+            Frost => {
+                assert_eq!(z.duration, 204);
+                assert!(g.battle.hero_step(1));
+                for _ in 1..z.duration {
+                    g.battle.step_zones();
+                }
+                assert!(g.battle.units[1].hp < initial);
+            }
+            Slam => assert!(g.battle.units[1].x > 530. && g.battle.units[1].stun > 0),
+            Venom => assert!(g.battle.units[1].etched > 0 && g.battle.units[1].hp < initial),
+            _ => assert!(g.battle.units[1].hp < initial),
+        }
+    }
 }

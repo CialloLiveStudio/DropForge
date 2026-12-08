@@ -8,6 +8,7 @@ var bridge:=DropForgeBridge.new()
 var cabinet:=Cabinet.new()
 var play:=Dynamic.new()
 var hud:=Hud.new()
+var combat_fx:=preload("res://scripts/ultimate_fx.gd").new()
 var audio:=Audio.new()
 var table:Dictionary
 var data:=PackedFloat32Array()
@@ -44,9 +45,10 @@ func _ready()->void:
 	for d in table.drops: target_points.append(point(d))
 	cabinet.name="StaticCabinetLayer"
 	play.name="DynamicPlayLayer"
-	for layer in [cabinet,play,hud]:
+	for layer in [cabinet,play,combat_fx,hud]:
 		layer.host=self
 		$CabinetMount.add_child(layer)
+	combat_fx.z_index=4
 	hud.z_index=8
 	add_child(audio)
 	if OS.has_feature("web") and OS.get_cmdline_user_args().has("--showcase"):
@@ -77,6 +79,7 @@ func refresh(rebuild:bool=false)->void:
 	play.update_effects()
 	play.queue_redraw()
 	hud.queue_redraw()
+	combat_fx.queue_redraw()
 
 func _process(delta:float)->void:
 	if manual:return
@@ -91,7 +94,7 @@ func _process(delta:float)->void:
 	var cues:=bridge.step(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 	if cues==0:return
 	space_pressed=false
-	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge"]
+	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge","BallReady"]
 	if cues&((2<<13)|(2<<17)|(2<<18)|(2<<20)):
 		stop_left=0.032
 		shake_left=0.15
@@ -105,7 +108,10 @@ func has_waiting_ball()->bool:
 	return false
 
 func choose(i:int)->void:
-	if bridge.choose(i):refresh(true)
+	if bridge.choose(i):
+		refresh(true)
+		var status:=play.unit_details(data)+12*int(data[12])
+		if data[status+2]>0 and data[status+1]==0:audio.play_cue("BallReady")
 
 func _input(event:InputEvent)->void:
 	if manual or data.is_empty():return

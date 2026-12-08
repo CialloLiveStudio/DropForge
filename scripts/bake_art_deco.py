@@ -377,6 +377,16 @@ def characters():
 
 
 def inlays():
+    p=Plate(18,12)
+    p.gem([(1,8),(9,1),(17,8),(16,11),(9,6),(2,11)],GILT,GOLD,IVORY)
+    p.finish("plunger_chevron")
+    for rank in range(1,4):
+        p=Plate(12*rank,12)
+        for i in range(rank):
+            pts=[(6+12*i+(5.4 if k%2==0 else 2.6)*cos(k*pi/5-pi/2),
+                  6+(5.4 if k%2==0 else 2.6)*sin(k*pi/5-pi/2)) for k in range(10)]
+            p.gem(pts,GILT,GOLD,IVORY)
+        p.finish(f"crown_{rank}")
     p=Plate(128,8)
     p.poly([(0,4),(30,2),(54,4),(72,1),(99,3),(127,2),(127,5),(96,5),(73,4),(56,7),(28,5),(0,6)],IVORY)
     p.finish("rift")

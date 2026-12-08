@@ -34,7 +34,7 @@ func _ready()->void:
 		[14,263,"FORGE   /   主球监视器",11,BRASS],[14,398,"CONTROL   /   操作",11,BRASS],
 		[14,420,"[A/←]  左摆臂",12,PAPER],[14,441,"[D/→]  右摆臂",12,PAPER],
 		[14,463,"[SPACE]  按住蓄力",12,PAPER],[14,485,"[W] 轻推   [S] 空投",12,PAPER],
-		[14,521,"CLOUDBANK  /  V0.7.0",10,BRASS],
+		[14,521,"CLOUDBANK  /  V0.8.0",10,BRASS],
 		[811,24,"BAY CONTROL",19,BRASS],[811,49,"机台模块",14,PAPER],
 		[811,411,"CHAIN   /   全局倍率",11,BRASS],[811,476,"MULTIBALL",11,PAPER],
 		[811,520,"ORBITAL SYSTEMS",10,BRASS],

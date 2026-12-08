@@ -86,6 +86,7 @@ impl DropForgeBridge {
                     "MeteorImpact",
                     "Chevron",
                     "Surge",
+                    "BallReady",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)
@@ -93,6 +94,9 @@ impl DropForgeBridge {
                     cues |= 2 << i;
                 }
             }
+        }
+        if cues != 0 {
+            self.game.ammo_reload_just_triggered = cues & (2 << 21) != 0;
         }
         cues
     }
@@ -127,6 +131,10 @@ impl DropForgeBridge {
         }
         field.next_flag(1);
         field.step(1, &mut rng);
+    }
+    #[func]
+    fn showcase_scene(&mut self, scene: i32) {
+        self.game.showcase_scene(scene as u8);
     }
     #[func]
     fn casual_replay(&mut self, seed: i64) {

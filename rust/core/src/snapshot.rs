@@ -134,6 +134,43 @@ impl Game {
                 u.slash as f32,
             ]);
         }
+        for u in &self.battle.units {
+            out.extend([
+                u.star as f32,
+                u.ultimate as u8 as f32,
+                u.energy,
+                u.charge as f32,
+                u.aim,
+                if u.overcharged {
+                    -(u.ascension as f32)
+                } else {
+                    u.ascension as f32
+                },
+                u.frozen as f32,
+            ]);
+        }
+        out.extend([
+            self.plunger_ball_ready as u8 as f32,
+            self.new_ball_alert_timer as f32,
+            self.ammo_reload_just_triggered as u8 as f32,
+            self.battle.zones.len() as f32,
+        ]);
+        for z in &self.battle.zones {
+            out.extend([
+                z.kind as u8 as f32,
+                z.star as f32,
+                z.origin,
+                z.x,
+                z.radius,
+                z.left as f32,
+                z.duration as f32,
+                self.battle
+                    .units
+                    .iter()
+                    .position(|u| u.id == z.owner)
+                    .map_or(-1., |i| i as f32),
+            ]);
+        }
         out.push(self.metrics.multiballs as f32);
         out.push(self.kicker_flash as f32);
         out.extend([
