@@ -18,8 +18,8 @@ func _draw()->void:
 	label(14,419,"[A/←] 左摆臂",12)
 	label(14,442,"[D/→] 右摆臂",12)
 	label(14,465,"[SPACE 发球]  按住蓄力",12)
-	label(14,488,"[W 轻推]",12)
-	label(14,526,"DROP FORGE     /     V0.6",11,STEEL)
+	label(14,488,"[W 轻推]  [S/SPACE 空投]",11)
+	label(14,526,"DROP FORGE     /     V0.6.1",11,STEEL)
 	label(807,28,"BAY CONTROL",20,MINT)
 	label(807,53,"机台模块",15)
 	for i in 4:
@@ -46,8 +46,10 @@ func _draw()->void:
 	draw_arc(p,13,0,TAU,24,GOLD,2)
 	label(p.x-18,p.y-18,"MB LOCK",10,GOLD)
 	p=point(t.pod)
-	draw_circle(p,14,INK)
-	draw_arc(p,16,0,TAU,24,MINT,2)
+	var mouth:=float(t.pod_mouth)
+	capsule(xy(t.pod),xy(t.pod),mouth,MINT)
+	capsule(xy(t.pod),xy(t.pod),mouth-2,INK)
+	draw_arc(p,7,PI*0.15,PI*0.85,12,GOLD,1.5)
 	label(p.x-25,p.y-20,"DROP POD",10,MINT)
 	for offset in [-1,1]:
 		line(p.x+offset*20,p.y-4,p.x+offset*26,p.y-4,MINT,1)

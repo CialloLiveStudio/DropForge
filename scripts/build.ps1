@@ -22,13 +22,16 @@ try {
     Invoke-Checked $console @("--headless", "--path", $project, "--recovery-mode", "--import")
     Invoke-Checked $console @("--headless", "--path", $project, "--check-only", "--script", "res://scripts/main.gd")
     Invoke-Checked $console @("--headless", "--path", $project, "--quit-after", "10")
-    if (!$SkipShowcase) {
+    if (!$SkipShowcase -and !$Web) {
         Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "960x540", "--fixed-fps", "60", "--script", "res://scripts/showcase.gd")
     }
     New-Item -ItemType Directory -Force dist/windows | Out-Null
     Invoke-Checked $console @("--headless", "--path", $project, "--export-release", "Windows Desktop")
     if ($Web) {
         Invoke-Checked 'powershell' @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'build-web.ps1'),'-GodotConsole',$GodotConsole)
+        if (!$SkipShowcase) {
+            Invoke-Checked $console @("--headless", "--path", $project, "--script", "res://scripts/showcase.gd")
+        }
     }
 } finally {
     Pop-Location

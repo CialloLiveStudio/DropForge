@@ -15,6 +15,7 @@ struct DropForgeBridge {
     game: Game,
     buffer: Vec<f32>,
     accumulator: f64,
+    manual_pending: bool,
     #[init(val=Pilot::new(Strategy::Skilled,0))]
     pilot: Pilot,
 }
@@ -37,12 +38,17 @@ impl DropForgeBridge {
     #[func]
     fn new_game(&mut self, seed: i64) {
         self.accumulator = 0.;
+        self.manual_pending = false;
         self.game = Game::new(seed as u64);
         self.pilot = Pilot::new(Strategy::Skilled, seed as u64);
     }
     #[func]
     fn set_pull(&mut self, power: f32) {
         self.game.set_pull(power);
+    }
+    #[func]
+    fn request_manual_drop(&mut self) {
+        self.manual_pending = self.game.manual_candidate().is_some();
     }
     #[func]
     fn step(
@@ -62,13 +68,30 @@ impl DropForgeBridge {
                 right,
                 plunge,
                 nudge,
+                manual_drop: std::mem::take(&mut self.manual_pending),
                 drag: (drag >= 0.).then_some(drag),
             });
             for e in events {
                 if let Some(i) = [
-                    "Plunge", "Clack", "Pop", "Ramp", "Orbit", "Barrage", "Multi", "Drain",
-                    "Skill", "Sling", "Charge", "Pulse", "Drop", "Meteor", "Spinner", "Kickback",
-                    "Alarm", "Shock",
+                    "Plunge",
+                    "Clack",
+                    "Pop",
+                    "Ramp",
+                    "Orbit",
+                    "Barrage",
+                    "Multi",
+                    "Drain",
+                    "Skill",
+                    "Sling",
+                    "Charge",
+                    "Pulse",
+                    "Drop",
+                    "Meteor",
+                    "Spinner",
+                    "Kickback",
+                    "Alarm",
+                    "Shock",
+                    "MeteorImpact",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)
@@ -112,6 +135,15 @@ impl DropForgeBridge {
         field.step(1, &mut rng);
     }
     #[func]
+    fn casual_replay(&mut self, seed: i64) {
+        self.new_game(seed);
+        self.pilot = Pilot::new(Strategy::CasualHuman, seed as u64);
+    }
+    #[func]
+    fn replay_choose(&mut self) {
+        self.game.choose(self.pilot.pick(&self.game));
+    }
+    #[func]
     fn replay_step(&mut self) {
         let input = self.pilot.input(&self.game);
         self.game.step(input);
@@ -137,7 +169,7 @@ impl DropForgeBridge {
             .map(|(lane, power)| launch_nodes(FEED + vec2(0., 22. * power), lane, power))
             .collect::<Vec<_>>();
         encode(
-            json!({"mouth":WIRE_MOUTH,"wire":WIRE,"launch":launch,"arm":GATE_ARM,"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD,"post":POST,"spinner":SPINNER,"saucer":SAUCER,"hinge":HINGE}),
+            json!({"mouth":WIRE_MOUTH,"wire":WIRE,"launch":launch,"arm":GATE_ARM,"walls":WALLS,"slings":SLINGS,"pops":POPS,"lanes":LANES,"drops":DROPS,"lock":LOCK,"ramp":RAMP,"orbit":ORBIT,"pivots":PIVOTS,"feed":FEED,"gate":GATE,"pod":POD,"ball_radius":RADIUS,"pod_mouth":POD_MOUTH,"pod_field":POD_FIELD,"post":POST,"spinner":SPINNER,"saucer":SAUCER,"hinge":HINGE}),
         )
     }
 }

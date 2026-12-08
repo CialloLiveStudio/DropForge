@@ -71,7 +71,7 @@ impl Game {
             };
             let y = u.origin_y + (GROUND + lane - u.origin_y) * progress * progress;
             out.extend([
-                if u.meteor {
+                if u.drop == DropKind::Super {
                     screen_x(POD.x) + (u.x - screen_x(POD.x)) * progress
                 } else {
                     u.x
@@ -82,7 +82,7 @@ impl Game {
                 u.hp / u.max_hp,
                 u.tier as f32,
                 u.fall as f32,
-                u.meteor as u8 as f32,
+                u.drop as u8 as f32,
                 u.stun as f32,
             ]);
         }
@@ -126,12 +126,15 @@ impl Game {
             out.extend([screen_x(p.x), screen_y(p.y), age as f32]);
         }
         for u in &self.battle.units {
-            out.extend([u.frenzy as f32, u.traits as f32]);
+            out.extend([u.frenzy as f32, u.traits as f32, u.origin_y]);
         }
         out.push(self.metrics.multiballs as f32);
         out.push(self.kicker_flash as f32);
-        // Scalar HUD tail after variable-size entity sections.
+        // HUD tail: manual_drop_ready, banner, fuses, shock, danger, clash, lanes.
+        // Magnetic balls carry Mode::Magnetic in their normal packed mode slot.
+        // A falling unit's DropKind and origin_y describe its entire streak.
         out.extend([
+            self.manual_candidate().is_some() as u8 as f32,
             self.battle.banner as f32,
             self.battle.fuses as f32,
             self.battle.shock as f32,

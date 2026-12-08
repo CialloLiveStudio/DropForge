@@ -1,5 +1,9 @@
 extends Node2D
 
+# Stable slots in the Rust packed snapshot.
+const MANUAL_DROP_READY := -7
+const MAGNETIC_MODE := 11
+const TACTICAL_METEOR := 2
 const FONT = preload("res://assets/DropForgeSansSC.ttf")
 const PAPER := Color("#e3eddf")
 const MINT := Color("#76f5ca")
@@ -24,7 +28,9 @@ func box(x:float,y:float,w:float,h:float,c:Color)->void:
 func line(x:float,y:float,xx:float,yy:float,c:Color,w:float=1)->void:
 	draw_line(Vector2(x,y),Vector2(xx,yy),c,w)
 func point(v:Dictionary)->Vector2:
-	return Vector2(678+(float(v.x)-370)*(0.65 if v.x>370 else 1.18),4+(float(v.y)-48)*0.805)
+	return project_point(xy(v))
+func project_point(v:Vector2)->Vector2:
+	return Vector2(678+(v.x-370)*(0.65 if v.x>370 else 1.18),4+(v.y-48)*0.805)
 const AMMO_COLORS := [PAPER,GOLD,ORANGE]
 const AMMO_NAMES := ["铁","金","焰"]
 func cabinet_offset(s:PackedFloat32Array)->int:
@@ -40,7 +46,7 @@ func capsule(a:Vector2,b:Vector2,r:float,color:Color)->void:
 		var center:=b if end==0 else a
 		for i in 17:
 			var p:=center+Vector2.from_angle(heading+PI*(float(end)-0.5+float(i)/16.0))*r
-			vertices.append(point({"x":p.x,"y":p.y}))
+			vertices.append(project_point(p))
 	draw_colored_polygon(vertices,color)
 
 func xy(v:Dictionary)->Vector2:

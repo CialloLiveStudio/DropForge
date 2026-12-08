@@ -82,6 +82,9 @@ pub fn gate_tip(open: f32) -> Vec2 {
     HINGE + vec2(-angle.cos(), angle.sin()) * GATE_ARM[0]
 }
 pub const POD: Vec2 = vec2(265., 137.);
+pub const POD_MOUTH: f32 = 20.;
+pub const POD_FIELD: f32 = 2.6 * RADIUS;
+pub const POST_TICKS: u16 = 330;
 pub const LOCK: Vec2 = vec2(340., 138.);
 pub const RAMP: Vec2 = vec2(65., 241.);
 pub const WIRE_MOUTH: [Vec2; 2] = [
@@ -111,7 +114,7 @@ pub const ORBIT: Vec2 = vec2(323., 202.);
 pub const GATE: [Vec2; 2] = [vec2(370., 135.), vec2(405., 124.)];
 pub const FEED: Vec2 = vec2(392., 458.);
 pub const PIVOTS: [Vec2; 3] = [vec2(105., 449.), vec2(273., 449.), vec2(367., 301.)];
-const LENGTH: [f32; 3] = [78.8, 78.8, 54.];
+const LENGTH: [f32; 3] = [76.33, 76.33, 54.];
 pub const FLIP_RADIUS: f32 = 5.5;
 pub fn lift_flippers(old: [f32; 3], left: bool, right: bool) -> [f32; 3] {
     std::array::from_fn(|i| {
@@ -143,6 +146,7 @@ pub enum Mode {
     LeftOrbit,
     Divert,
     Deployed,
+    Magnetic,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Ammo {
@@ -173,6 +177,7 @@ pub struct Input {
     pub left: bool,
     pub right: bool,
     pub plunge: bool,
+    pub manual_drop: bool,
     pub nudge: bool,
     pub drag: Option<f32>,
 }
@@ -188,6 +193,7 @@ pub struct Ball {
     pub vel: Vec2,
     pub mode: Mode,
     pub timer: u16,
+    pub field_ticks: u16,
     pub ammo: Ammo,
     approaching_gate: bool,
     pub post: bool,
@@ -213,6 +219,7 @@ impl Ball {
             vel: Vec2::default(),
             mode: Mode::Ready,
             timer: 0,
+            field_ticks: 0,
             ammo: Ammo::Standard,
             approaching_gate: false,
             post: false,
@@ -234,6 +241,20 @@ impl Ball {
             _ => 4,
         }
     }
+    fn in_plunger_lane(&self) -> bool {
+        let [left, right] = GATE;
+        let across = (self.p.x - left.x) / (right.x - left.x);
+        across >= 0. && self.p.y >= left.y + across * (right.y - left.y)
+    }
+    pub fn manual_ready(&self) -> bool {
+        self.tier() >= 2
+            && self.field_ticks > 96
+            && !self.in_plunger_lane()
+            && matches!(
+                self.mode,
+                Mode::Free | Mode::Ramp | Mode::LeftOrbit | Mode::Orbit | Mode::Divert
+            )
+    }
     pub fn gravity(&self) -> f32 {
         [1., 1.08, 1.16, 1.26][self.tier() - 1]
     }
@@ -243,6 +264,7 @@ impl Ball {
         self.track(Mode::Furnace);
     }
     pub fn launch(&mut self, power: f32) {
+        self.field_ticks = 0;
         self.compression = power.clamp(0., 1.);
         self.launch_lane = if (0.65..0.88).contains(&power) || power < 0.39 {
             2
@@ -270,6 +292,21 @@ impl Ball {
             return;
         }
         self.timer += 1;
+        if self.mode == Mode::Magnetic {
+            // Spiral from the contacted rim toward the chute over a fifth of a second.
+            let t = (self.timer as f32 / 48.).min(1.);
+            let offset = self.start - POD;
+            let bend = t * if offset.perp().dot(self.vel) < 0. {
+                -1.2
+            } else {
+                1.2
+            };
+            self.p = POD + (offset * bend.cos() + offset.perp() * bend.sin()) * (1. - t * t);
+            if self.timer >= 48 {
+                hits.push(Hit::Meteor);
+            }
+            return;
+        }
         if self.mode == Mode::Furnace {
             if self.timer >= 132 {
                 self.free(self.p + vec2(13., -21.), vec2(405., -660.));
@@ -366,6 +403,9 @@ impl Ball {
         heavy: u8,
         hits: &mut Vec<Hit>,
     ) {
+        if self.mode != Mode::Ready && !self.in_plunger_lane() {
+            self.field_ticks = self.field_ticks.saturating_add(1);
+        }
         self.hit_delay = self.hit_delay.saturating_sub(1);
         if self.mode != Mode::Free {
             self.guided(hits);
@@ -449,9 +489,19 @@ impl Ball {
                     hits.push(Hit::Lane(i, false));
                 }
             }
-            if self.tier() >= 2 && distance_to_segment(POD, prev, self.p).len() < 16. {
-                hits.push(Hit::Meteor);
-                break;
+            if self.tier() >= 2 {
+                let offset = distance_to_segment(POD, prev, self.p);
+                if (prev - POD).len() <= POD_MOUTH {
+                    hits.push(Hit::Meteor);
+                    break;
+                }
+                if offset.len() <= POD_MOUTH + POD_FIELD {
+                    self.p = POD - offset;
+                    self.track(Mode::Magnetic);
+                    // A captured prism ball completes its trip even if its shadow expires.
+                    self.shadow = 0;
+                    break;
+                }
             }
             if distance_to_segment(SAUCER, prev, self.p).len() < 13. {
                 self.p = SAUCER;

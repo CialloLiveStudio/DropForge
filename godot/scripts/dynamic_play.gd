@@ -52,7 +52,14 @@ func _draw()->void:
 		j+=9
 	var alarm:=Color("#ff3344") if int(s[0]/12)%2==0 else Color("#ff815a")
 	if s[-3]>0:line(256,389,704,389,alarm,4)
-	if armed: draw_arc(point(host.table.pod),18+sin(s[0]*0.14)*2,0,TAU,28,GOLD,2)
+	if armed:
+		var center:=point(host.table.pod)
+		var reach:=float(host.table.pod_mouth)+float(host.table.pod_field)
+		draw_set_transform(center,0,Vector2(1.18,0.805))
+		for k in 4:
+			var angle:=k*PI/2+s[0]*0.022
+			draw_arc(Vector2.ZERO,reach,angle,angle+0.66,10,Color(MINT,0.65),1.25)
+		draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	for i in 3:
 		var a:=Vector2(s[j],s[j+1])
 		var b:=Vector2(s[j+2],s[j+3])
@@ -108,7 +115,7 @@ func _draw()->void:
 	if s[cabinet+3]>0:
 		capsule(xy(host.table.post),xy(host.table.post),8.,GOLD)
 	else:draw_circle(post,3,STEEL)
-	if s[cabinet+3]>0:draw_arc(post,10,-PI/2,-PI/2+TAU*s[cabinet+3]/600,28,MINT,2)
+	if s[cabinet+3]>0:draw_arc(post,10,-PI/2,-PI/2+TAU*s[cabinet+3]/330,28,MINT,2)
 	line(274,337,285,329,MINT if s[cabinet+4]>0 else STEEL,3)
 	for i in int(s[11]):
 		var hold:=s[cabinet+16+3*i]
@@ -132,7 +139,7 @@ func _draw()->void:
 		line(s[n],y-9,s[n],y,ORANGE,3)
 		draw_circle(Vector2(s[n],y),3,GOLD)
 	var status:=ember+1+3*int(s[ember])
-	if s[-7]>0:line(278,338,300,264,MINT,2)
+	if s[-8]>0:line(278,338,300,264,MINT,2)
 	var split:=clampf(s[-2],168,792)
 	box(168,497,split-168,4,CYAN)
 	box(split,497,792-split,4,RED)
@@ -141,7 +148,18 @@ func _draw()->void:
 	for heroes in [false,true]:
 		for i in int(s[12]):
 			var n:=units+i*9
-			if (s[n+5]>0)==heroes:draw_unit(s,n,int(s[status+2*i+1]))
+			if (s[n+5]>0)!=heroes:continue
+			if s[n+6]>0 and int(s[n+7])==TACTICAL_METEOR:
+				var origin:=s[status+3*i+2]
+				var x:=s[n]
+				var y:=s[n+1]
+				line(x,y,x,493,Color(CYAN,0.3),1)
+				var tail:=maxf(origin-8,y-110)
+				draw_colored_polygon(PackedVector2Array([Vector2(x,tail),Vector2(x+5,y-8),Vector2(x,y+4),Vector2(x-5,y-8)]),CYAN)
+				line(x,lerpf(tail,y,0.45),x,y,GOLD,3)
+				draw_arc(Vector2(x,origin),5+(30-s[n+6])*0.7,0,TAU,20,Color(GOLD,s[n+6]/30),1.5)
+			if s[status+3*i]>0:draw_arc(Vector2(s[n],s[n+1]-8),19,0,TAU,24,GOLD,2)
+			draw_unit(s,n,int(s[status+3*i+1]))
 	j+=9*int(s[12])
 	for i in int(s[13]):
 		var t:=clampf(1-s[j+2]/12.0,0,1)
@@ -171,9 +189,22 @@ func _draw()->void:
 		var tier:=int(s[j+3])
 		armed=armed or tier>=2
 		var tail:PackedVector2Array=tails.get(int(s[j]),PackedVector2Array())
+		if int(s[j+7])==MAGNETIC_MODE:
+			var mouth:=point(host.table.pod)
+			var delta:=mouth-pos
+			var arc:=PackedVector2Array()
+			for k in 13:
+				var t:=float(k)/12.
+				arc.append(pos+delta*t+delta.orthogonal()*sin(PI*t)*0.35)
+			draw_polyline(arc,Color(CYAN,0.4),5)
+			draw_polyline(arc,GOLD,1.5)
 		if tail.size()>1: draw_polyline(tail,STEEL,2)
-		draw_circle(pos,3.2+tier,Color.WHITE)
-		draw_arc(pos,3.2+tier,0,TAU,20,TIERS[tier-1],2)
+		# Use the same projected ball diameter as the flipper collision geometry.
+		var radius:=float(host.table.ball_radius)
+		draw_set_transform(pos,0,Vector2(0.65 if pos.x>678 else 1.18,0.805))
+		draw_circle(Vector2.ZERO,radius,Color.WHITE)
+		draw_arc(Vector2.ZERO,radius-0.75,0,TAU,24,TIERS[tier-1],1.5)
+		draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 		j+=9
 
 const WHITE:=Color("#F4FBFF")
@@ -220,7 +251,7 @@ func draw_unit(s:PackedFloat32Array,j:int,affix:int)->void:
 			draw_polyline(PackedVector2Array([Vector2(-8,-5),Vector2(-5,-11),Vector2(3,-12),Vector2(7,-6),Vector2(5,0),Vector2(-4,0),Vector2(-8,-5)]),GOLD,1)
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	if s[j+8]>0:line(x-3,y-20*scale_factor,x+3,y-20*scale_factor,GOLD,2)
-	if s[j+6]>0 and s[j+7]>0:line(x-8,y-28,x,y-13,CYAN,3)
+	if s[j+6]>0 and s[j+7]==1:line(x-8,y-28,x,y-13,CYAN,3)
 	if tier or elite or s[j+4]<1.0:
 		var w:=13*scale_factor
 		var h:=3 if tier or elite else 2

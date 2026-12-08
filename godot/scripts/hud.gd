@@ -16,13 +16,18 @@ func _draw()->void:
 		for i in 10:
 			if int(s[22])&(1<<i): tags.append(TRAITS[i])
 		if int(s[22])&1024:tags.append("灼烧")
-		for row in ceili(tags.size()/4.0): label(14,330+row*16," · ".join(tags.slice(row*4,row*4+4)),11)
+		for row in ceili(tags.size()/4.0): label(14,321+row*13," · ".join(tags.slice(row*4,row*4+4)),11)
 	else: label(14,305,"观战充能" if s[9]>0 else "应急铸造",17,GOLD)
 	var c:=cabinet_offset(s)
 	var count:=int(s[c+7])
 	var text:="弹仓  %d/6   "%count
 	for i in count:text+=AMMO_NAMES[int(s[c+8+i])]
 	label(14,364,text,13,GOLD)
+	if s[MANUAL_DROP_READY]>0 and int(s[1])==0:
+		var pulse:=MINT.lerp(GOLD,0.5+0.5*sin(s[0]*0.13))
+		label(14,379,"[S/SPACE] 空投就绪",12,pulse)
+		box(410,378,138,17,INK)
+		label(420,391,"[S/SPACE] 空投就绪",13,pulse)
 	label(683,370,str(count),12,GOLD)
 	for i in count:draw_circle(Vector2(684+(i%3)*7,348+(i/3)*7),3,AMMO_COLORS[int(s[c+8+i])])
 	if s[11]==0:
@@ -67,4 +72,5 @@ func _draw()->void:
 			label(x,312,"注入词条  "+TRAITS[AFFIX[m]],12,COLORS[m])
 	else:
 		label(267,244,"战役胜利" if phase==2 else "营地失守",32,GOLD)
+		if phase==2 and host.manual:label(268,272,"Casual-Human   /   SEED %02d"%host.seed_value,13,MINT)
 		label(267,298,"[ENTER] 重新开局",16)

@@ -83,6 +83,7 @@ pub struct Metrics {
     pub units: u32,
     pub heroes: u32,
     pub meteors: u32,
+    pub manual_drops: u32,
     pub tier_sum: u32,
     pub drains: u32,
     pub ramps: u32,
@@ -200,9 +201,19 @@ impl Game {
             events: vec![],
         }
     }
+    pub fn manual_candidate(&self) -> Option<usize> {
+        if self.phase != Phase::Battle {
+            return None;
+        }
+        self.balls
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.manual_ready())
+            .max_by_key(|(_, b)| b.points)
+            .map(|(i, _)| i)
+    }
     pub fn set_pull(&mut self, power: f32) {
-        if self.phase == Phase::Battle && self.balls.first().is_some_and(|b| b.mode == Mode::Ready)
-        {
+        if self.phase == Phase::Battle && self.balls.iter().any(|b| b.mode == Mode::Ready) {
             self.power = power.clamp(0., 1.);
             self.last.plunge = true;
         }
@@ -283,13 +294,24 @@ impl Game {
             }
         }
         self.chamber();
-        if self.balls.first().is_some_and(|b| b.mode == Mode::Ready) {
+        let waiting = self.balls.iter().position(|b| b.mode == Mode::Ready);
+        if ((input.manual_drop && !self.last.manual_drop)
+            || (input.plunge && !self.last.plunge && input.drag.is_none() && waiting.is_none()))
+            && let Some(i) = self.manual_candidate()
+        {
+            let b = self.balls[i].clone();
+            self.hero(&b, screen_x(b.p.x).clamp(CAMP, OUTPOST), DropKind::Tactical);
+            self.balls[i].mode = Mode::Deployed;
+        }
+        if let Some(i) = waiting
+            && self.reload == 0
+        {
             if input.plunge {
                 self.power = input.drag.unwrap_or(self.power + 1. / 48.).clamp(0., 1.);
-                self.balls[0].p.y = FEED.y + 22. * self.power;
+                self.balls[i].p.y = FEED.y + 22. * self.power;
             } else if self.last.plunge {
                 self.magazine.pop_front();
-                self.balls[0].launch(self.power);
+                self.balls[i].launch(self.power);
                 self.save = 360;
                 self.power = 0.;
                 self.emit("Plunge", FEED, None);
@@ -327,13 +349,16 @@ impl Game {
                 }
             }
             self.multiball = self.balls.len() > 1;
-            if n > 0 && self.balls.is_empty() {
+            if n > self.balls.len() && self.balls.iter().all(|b| b.mode == Mode::Ready) {
                 self.reload = 270;
             }
         }
         let fuses = self.battle.fuses;
         let alarm = self.battle.danger;
         self.battle.step(self.wave, &mut self.rng);
+        if self.battle.meteor_impact {
+            self.emit("MeteorImpact", vec2(0., GROUND), None);
+        }
         if self.battle.fuses < fuses {
             self.emit("Shock", vec2(CAMP, GROUND), None);
         }
@@ -491,7 +516,7 @@ impl Game {
                 self.lanes[i] = true;
                 if self.lanes.iter().all(|&lit| lit) {
                     self.set_multiplier((self.multiplier + 1).min(4));
-                    self.post_timer = 600;
+                    self.post_timer = POST_TICKS;
                     self.lanes = [false; 3];
                     self.emit("Multiplier", LANES[i], Some(CAMP));
                 }
@@ -547,7 +572,7 @@ impl Game {
             Hit::Meteor => {
                 let old = self.balls[ball].clone();
                 let x = self.battle.densest();
-                self.hero(&old, x, true);
+                self.hero(&old, x, DropKind::Super);
                 self.balls[ball].mode = Mode::Deployed;
             }
             Hit::Lock => {
@@ -582,7 +607,7 @@ impl Game {
         self.contacts[bay] = at;
         self.post_hits += 1;
         if self.post_hits == 6 {
-            self.post_timer = 600;
+            self.post_timer = POST_TICKS;
             self.post_hits = 0;
         }
         if b.ammo == Ammo::Flame {
@@ -668,15 +693,30 @@ impl Game {
             }
         }
     }
-    fn hero(&mut self, b: &Ball, x: f32, meteor: bool) {
+    fn hero(&mut self, b: &Ball, x: f32, drop: DropKind) {
         if self.at_cap(true) {
-            return;
+            if drop == DropKind::Drain {
+                return;
+            }
+            // Fold the lowest-grade veteran into the banner to make room for the meteor.
+            let veteran = self
+                .battle
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.ally && u.tier > 0 && u.hp > 0.)
+                .min_by_key(|(_, u)| (u.tier, u.id))
+                .unwrap()
+                .0;
+            self.battle.units.remove(veteran);
         }
         let tier = b.tier();
         self.battle.spawn(
             Kind::Elite,
             x,
-            [1., 1.5, 2.2, 3.2][tier - 1] * if b.ammo == Ammo::Gold { 1.2 } else { 1. },
+            [1., 1.5, 2.2, 3.2][tier - 1]
+                * if drop == DropKind::Drain { 1. } else { 1.5 }
+                * if b.ammo == Ammo::Gold { 1.2 } else { 1. },
             &self.modules,
         );
         let u = self.battle.units.last_mut().unwrap();
@@ -686,13 +726,24 @@ impl Game {
         u.tier = tier as u8;
         u.traits = b.traits;
         u.fall = 30;
-        u.origin_y = if meteor { screen_y(POD.y) } else { 374. };
-        u.meteor = meteor;
+        u.origin_y = match drop {
+            DropKind::Drain => 374.,
+            DropKind::Super => screen_y(POD.y),
+            DropKind::Tactical => screen_y(b.p.y),
+        };
+        u.drop = drop;
         self.metrics.heroes += 1;
         self.metrics.tier_sum += tier as u32;
-        if meteor {
-            self.metrics.meteors += 1;
-            self.emit("Meteor", POD, Some(x));
+        match drop {
+            DropKind::Super => {
+                self.metrics.meteors += 1;
+                self.emit("Meteor", POD, Some(x));
+            }
+            DropKind::Tactical => {
+                self.metrics.manual_drops += 1;
+                self.emit("Meteor", b.p, Some(x));
+            }
+            DropKind::Drain => {}
         }
     }
     fn drain(&mut self, mut b: Ball) {
@@ -710,7 +761,7 @@ impl Game {
         } else {
             self.battle.frontline().min(600.)
         };
-        self.hero(&b, x, false);
+        self.hero(&b, x, DropKind::Drain);
         self.metrics.drains += 1;
         self.set_multiplier(1);
         self.combo = 0;

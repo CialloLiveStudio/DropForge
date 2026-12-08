@@ -4,12 +4,21 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from time import monotonic
+from struct import unpack
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "dist/web"
-OUTPUT = ROOT / "target/showcase_v06"
+OUTPUT = ROOT / "target/showcase_v061"
+
+
+FILES = {
+    "01_widened_drain_and_mag_pod.png",
+    "02_ready_manual_drop_hud.png",
+    "03_manual_meteor_strike.png",
+    "04_casual_flag5_victory.png",
+}
 
 
 def main():
@@ -25,8 +34,13 @@ def main():
 
         def capture(download):
             name = Path(download.suggested_filename).name
-            download.save_as(OUTPUT / name)
-            saved.add(name)
+            if name in FILES:
+                path = OUTPUT / name
+                download.save_as(path)
+                with path.open("rb") as stream:
+                    header = stream.read(24)
+                if header.startswith(b"\x89PNG\r\n\x1a\n") and unpack(">II", header[16:24]) == (960, 540):
+                    saved.add(name)
 
         page.on("download", capture)
         page.on("console", lambda msg: print(msg.text, flush=True))
@@ -37,7 +51,7 @@ def main():
             page.wait_for_timeout(100)
         browser.close()
         server.shutdown()
-        if len(saved) != 4:
+        if saved != FILES:
             raise RuntimeError(f"Incomplete showcase: {saved}")
         print("Saved", *sorted(saved), sep="\n")
 

@@ -80,6 +80,13 @@ pub const WAVES: [&[Kind]; 5] = [
         Guard, Archer, Berserker, Guard, Archer, Guard, Berserker, Hexer, Guard, Berserker, Archer,
     ],
 ];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum DropKind {
+    Drain,
+    Super,
+    Tactical,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Unit {
     pub id: u32,
@@ -91,6 +98,7 @@ pub struct Unit {
     pub atk: f32,
     pub rally: bool,
     pub siege: bool,
+    siege_windup: u16,
     pub shield: u16,
     pub burn: u16,
     pub poison: Vec<u16>,
@@ -99,7 +107,7 @@ pub struct Unit {
     pub traits: u16,
     pub fall: u8,
     pub origin_y: f32,
-    pub meteor: bool,
+    pub drop: DropKind,
     pub stun: u16,
     pub chill: u16,
     pub aura: u16,
@@ -142,6 +150,7 @@ pub struct Burst {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
+    pub meteor_impact: bool,
     pub deaths: Vec<(Kind, f32, bool)>,
     pub bursts: Vec<Burst>,
     pub units: Vec<Unit>,
@@ -166,6 +175,7 @@ impl Battle {
         let quota = Self::quota(wave);
         Self {
             bursts: vec![],
+            meteor_impact: false,
             deaths: vec![],
             units: vec![],
             shots: vec![],
@@ -185,7 +195,7 @@ impl Battle {
         }
     }
     fn quota(wave: usize) -> usize {
-        [20, 28, 36, 44, 54][wave - 1]
+        [15, 21, 27, 33, 54][wave - 1]
     }
     pub fn next_flag(&mut self, wave: usize) {
         self.elapsed = 0;
@@ -221,6 +231,7 @@ impl Battle {
             atk: s.atk * mult,
             rally: false,
             siege: false,
+            siege_windup: 0,
             shield: 0,
             burn: 0,
             poison: vec![],
@@ -229,7 +240,7 @@ impl Battle {
             traits: 0,
             fall: 0,
             origin_y: GROUND,
-            meteor: false,
+            drop: DropKind::Drain,
             stun: 0,
             chill: 0,
             aura: 0,
@@ -296,6 +307,7 @@ impl Battle {
         for u in &mut self.units {
             u.cabinet_kill = u.hp <= 0.;
         }
+        self.meteor_impact = false;
         let roster = WAVES[wave - 1];
         let old_hp = self.camp_hp;
         self.shock = self.shock.saturating_sub(1);
@@ -313,7 +325,8 @@ impl Battle {
             };
             self.spawn(k, OUTPOST, scale, &Modules::default());
             // Siege crews engage defenders and expend their ram at the gate.
-            if self.spawned % 10 == 7 {
+            let (crew_interval, first_crew) = if wave <= 4 { (8, 5) } else { (10, 7) };
+            if self.spawned % crew_interval == first_crew {
                 let ram = self.units.last_mut().unwrap();
                 ram.kind = Guard;
                 ram.siege = true;
@@ -322,6 +335,11 @@ impl Battle {
                 ram.speed = 115.;
                 ram.atk = 35.;
                 ram.period = 35;
+            }
+            if wave <= 4 {
+                let enemy = self.units.last_mut().unwrap();
+                enemy.max_hp *= 0.75;
+                enemy.hp = enemy.max_hp;
             }
             self.spawned += 1;
             let interval = if self.spawned < self.quota * 3 / 4 {
@@ -380,15 +398,57 @@ impl Battle {
         for i in 0..self.units.len() {
             let u = &mut self.units[i];
             if u.fall > 0 {
+                continue;
+            }
+            if u.stun > 0 {
+                u.siege_windup = 0;
+                u.stun -= 1;
+                continue;
+            }
+            u.chill = u.chill.saturating_sub(1);
+            if u.hp > 0. {
+                if u.kind == Troll && wave == 5 {
+                    // The siege troll can lob stones over a blocking front. A meteor
+                    // interrupts the windup, buying the army time to finish it.
+                    u.siege_windup += 1;
+                    if u.siege_windup == 150 {
+                        u.siege_windup = 0;
+                        self.shots.push(Shot {
+                            from: u.x,
+                            to: CAMP,
+                            ally: false,
+                            ticks: 12,
+                            fan: 1,
+                        });
+                        if self.invulnerable == 0 {
+                            self.camp_hp = (self.camp_hp - 8.).max(0.);
+                        }
+                    }
+                }
+                self.act(i);
+                self.units[i].frenzy = self.units[i].frenzy.saturating_sub(1);
+            }
+        }
+        // Resolve simultaneous landings after movement. Enemies receive the same
+        // full stun duration regardless of their order in the unit array.
+        for i in 0..self.units.len() {
+            let u = &mut self.units[i];
+            if u.fall > 0 {
                 u.fall -= 1;
                 if u.fall == 0 {
-                    let (x, meteor, tier) = (u.x, u.meteor, u.tier);
-                    if meteor {
-                        u.frenzy = 300;
-                        self.blast(x, 82., 38. * tier as f32, 0);
+                    let (x, drop, tier) = (u.x, u.drop, u.tier);
+                    if drop != DropKind::Drain {
+                        self.meteor_impact = true;
+                        let (radius, damage, stun) = if drop == DropKind::Super {
+                            u.frenzy = 300;
+                            (82., 68., 90)
+                        } else {
+                            (64., 40., 60)
+                        };
+                        self.blast(x, radius, damage * tier as f32, 0);
                         for enemy in &mut self.units {
-                            if !enemy.ally && (enemy.x - x).abs() <= 82. {
-                                enemy.stun = 90;
+                            if !enemy.ally && (enemy.x - x).abs() <= radius {
+                                enemy.stun = enemy.stun.max(stun);
                             }
                         }
                     } else {
@@ -400,16 +460,6 @@ impl Battle {
                         });
                     }
                 }
-                continue;
-            }
-            if u.stun > 0 {
-                u.stun -= 1;
-                continue;
-            }
-            u.chill = u.chill.saturating_sub(1);
-            if u.hp > 0. {
-                self.act(i);
-                self.units[i].frenzy = self.units[i].frenzy.saturating_sub(1);
             }
         }
         let lethal = self.camp_hp <= 0. && self.fuses == 1;

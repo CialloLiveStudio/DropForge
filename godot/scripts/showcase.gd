@@ -1,12 +1,26 @@
 extends SceneTree
 const MAIN = preload("res://scenes/main.tscn")
-const OUTPUT := "res://../target/showcase_v06"
-const FILES := ["01_sightline_and_launch_arcs.png","02_layered_formation_trench.png","03_hard_frontline_clash.png","04_flag_upgrade_and_late_wave.png"]
+const OUTPUT := "res://../target/showcase_v061"
+const FILES := [
+    "01_widened_drain_and_mag_pod.png",
+    "02_ready_manual_drop_hud.png",
+    "03_manual_meteor_strike.png",
+    "04_casual_flag5_victory.png",
+]
 
 func _initialize() -> void:
 	run.call_deferred()
 
 func run() -> void:
+	if DisplayServer.get_name()=="headless":
+		# Native headless Godot exposes only the dummy renderer. Use the same
+		# exported scene in headless WebGL to obtain a real framebuffer.
+		var runner:=ProjectSettings.globalize_path("res://../scripts/showcase_web.py")
+		var output:Array=[]
+		var code:=OS.execute("python",PackedStringArray([runner]),output,true)
+		for item in output:print(item)
+		quit(0 if code==0 else 1)
+		return
 	var game=MAIN.instantiate()
 	game.manual=true
 	root.add_child(game)
@@ -18,47 +32,44 @@ static func replay(game:Node) -> void:
 	if not OS.has_feature("web") and DirAccess.make_dir_recursive_absolute(dir)!=OK:
 		tree.quit(1)
 		return
-	game.seed_value=19
-	game.restart()
-	game.bridge.showcase_formation()
-	game.refresh()
-	var formation:=await capture(tree,dir,1,0)
-	var saved:=[false,formation,false,false]
-	for seed_index in 128:
-		game.seed_value=19+seed_index
+	var saved:=[false,false,false,false]
+	for seed_value in 32:
+		game.seed_value=seed_value
 		game.restart()
-		for frame in range(18000):
-			if int(game.data[1])==1:
-				var frost:int=game.offers.find(5)
-				game.choose(maxi(0,frost))
-			if int(game.data[1])!=0:break
+		game.bridge.casual_replay(seed_value)
+		for frame in 36000:
 			game.bridge.replay_step()
-			game.refresh()
-			var s:PackedFloat32Array=game.data
-			if not saved[0] and int(s[11])>0 and int(s[24])==1 and s[19]<60:saved[0]=await capture(tree,dir,0,frame)
-			var start:=53+9*int(s[11])
-			var enemies:=0
-			var hero:=false
-			var front:float=0.0
-			var foe:float=800.0
-			var clash:=false
-			for i in int(s[12]):
-				var j:=start+9*i
-				if s[j+6]>0: continue
-				if s[j+3]==0:
-					enemies+=1
-					foe=minf(foe,s[j])
-				else:
-					front=maxf(front,s[j])
-				hero=hero or s[j+5]>0
-				clash=clash or (s[j+3]==0 and s[j+4]<0.95)
-			if not saved[2] and hero and clash and enemies>=2 and absf(foe-front)<30:saved[2]=await capture(tree,dir,2,frame)
-			if not saved[3] and hero and int(s[1])==1 and int(s[2])>=4:saved[3]=await capture(tree,dir,3,frame)
-			if saved.all(func(ok): return ok):
-				tree.quit(0)
-				return
+			var s:PackedFloat32Array=game.bridge.snapshot()
+			var phase:=int(s[1])
+			var index:=-1
+			if phase==1:
+				game.bridge.replay_choose()
+				game.refresh(true)
+				continue
+			if phase==2 and int(s[2])==5 and not saved[3]:
+				index=3
+			elif not saved[0] and resting_flippers(s) and s[game.cabinet_offset(s)+3]==0:
+				for i in int(s[11]):
+					if int(s[24+9*i])==game.MAGNETIC_MODE:index=0
+			if index<0 and not saved[1] and s[game.MANUAL_DROP_READY]>0 and phase==0:index=1
+			if index<0 and not saved[2]:
+				var units:=53+9*int(s[11])
+				for i in int(s[12]):
+					var j:=units+9*i
+					if int(s[j+7])==game.TACTICAL_METEOR and int(s[j+6])==6:index=2
+			if index>=0:
+				game.refresh()
+				saved[index]=await capture(tree,dir,index,frame)
+				if saved.all(func(ok):return ok):
+					tree.quit(0)
+					return
+			if phase>=2:break
 	push_error("Incomplete showcase %s" % str(saved))
 	tree.quit(1)
+
+static func resting_flippers(s:PackedFloat32Array)->bool:
+	var j:=17+9*int(s[11])
+	return s[j+3]-s[j+1]>24.4 and s[j+7]-s[j+5]>24.4
 
 static func capture(tree:SceneTree,dir:String,index:int,frame:int) -> bool:
 	await tree.process_frame

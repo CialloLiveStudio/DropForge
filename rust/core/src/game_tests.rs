@@ -244,7 +244,7 @@ fn snapshot_matches_simulation() {
     g.handle(0, Hit::Pop(0));
     let mut v = vec![];
     g.pack(&mut v);
-    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 2 + 27);
+    assert_eq!(v.len(), 17 + 9 + 12 + 24 + 9 + 3 + 28);
     assert_eq!(
         &v[17..24],
         &[1., screen_x(FEED.x), screen_y(FEED.y), 1., 1., 1., 1.]
@@ -295,7 +295,7 @@ fn perf_smoke() {
                 fan: 1,
             });
         }
-        g.post_timer = 600;
+        g.post_timer = POST_TICKS;
         g.lock_lit = true;
         g.kickback = true;
         if frame % 120 == 0 {
@@ -353,12 +353,12 @@ fn center_post_charges_saves_and_retracts() {
         g.balls[0].hit_delay = 0;
         g.handle(0, Hit::Pop(0));
     }
-    assert_eq!(g.post_timer, 600);
+    assert_eq!(g.post_timer, 330);
     g.balls[0].free(POST - vec2(0., 17.), vec2(0., 570.));
     g.step(Input::default());
     assert!(g.metrics.post_saves > 0 && g.balls[0].vel.y < 0.);
     g.balls[0] = Ball::new(1);
-    for _ in 0..599 {
+    for _ in 0..329 {
         g.step(Input::default());
     }
     assert_eq!(g.post_timer, 0);
@@ -443,7 +443,7 @@ fn flags_freeze_then_restore_the_same_army_and_table() {
     let mut g = Game::new(44);
     g.unit(Kind::Vanguard, 690.);
     let ball = g.balls[0].clone();
-    g.hero(&ball, 620., false);
+    g.hero(&ball, 620., DropKind::Drain);
     g.balls[0].free(RAMP, vec2(9., -160.));
     g.magazine = [Ammo::Flame].into();
     for wave in 1..5 {
@@ -493,7 +493,7 @@ fn excess_deployments_stack_banner_without_changing_veterans() {
     assert_eq!((g.battle.units.len(), g.battle.banner), (36, 1));
     let b = g.balls[0].clone();
     for _ in 0..30 {
-        g.hero(&b, CAMP, false);
+        g.hero(&b, CAMP, DropKind::Drain);
     }
     assert_eq!((g.battle.units.len(), g.battle.banner), (44, 20));
 }
@@ -720,4 +720,210 @@ fn test_allied_formation_no_clumping() {
         means.push(x.iter().sum::<f32>() / 5.);
     }
     assert!(means[3] - means[0] >= 110.);
+}
+
+#[test]
+fn test_center_drain_gap_ratio() {
+    let gap = (tip(1, 0.) - tip(0, 0.)).len() - 2. * FLIP_RADIUS;
+    let ratio = gap / (2. * RADIUS);
+    assert!(ratio > 1.65 && ratio < 1.75, "clear gap {ratio} diameters");
+    let mut g = Game::new(19);
+    for lane in 0..3 {
+        g.handle(0, Hit::Lane(lane, false));
+    }
+    assert_eq!(g.post_timer as f32 / 60., 5.5);
+}
+
+#[test]
+fn test_drop_pod_magnetic_capture_tier_gated() {
+    assert_eq!((POD_MOUTH, POD_FIELD), (16. * 1.25, 2.6 * RADIUS));
+    for points in [0, 4, 9] {
+        let mut g = Game::new(19);
+        g.battle.quota = 0;
+        for x in [355., 502., 508., 510.] {
+            g.battle.spawn(Kind::Troll, x, 2., &g.modules);
+        }
+        g.multiplier = 3;
+        g.combo = 7;
+        let pos = POD + vec2(POD_MOUTH + POD_FIELD - 0.08, 0.);
+        g.balls[0].free(pos, vec2(0., -55.));
+        g.balls[0].points = points;
+        g.balls[0].traits = 4;
+        g.step(Input::default());
+        if points == 0 {
+            assert_eq!(g.balls[0].mode, Mode::Free);
+            assert_eq!(g.balls[0].p.x.to_bits(), pos.x.to_bits());
+            assert_eq!(g.metrics.meteors, 0);
+            continue;
+        }
+        assert_eq!(g.balls[0].mode, Mode::Magnetic);
+        let outer = (g.balls[0].p - POD).len();
+        for _ in 0..6 {
+            g.step(Input::default());
+        }
+        assert!((g.balls[0].p - POD).len() < outer && g.balls[0].p.y != pos.y);
+        for _ in 0..12 {
+            if g.balls.is_empty() {
+                break;
+            }
+            g.step(Input::default());
+        }
+        assert!(g.balls.is_empty());
+        assert_eq!(
+            (g.metrics.meteors, g.reload, g.combo, g.multiplier),
+            (1, 270, 7, 3)
+        );
+        let hero = &g.battle.units[4];
+        assert_eq!((hero.drop, hero.traits), (DropKind::Super, 4));
+        assert!((490. ..512.).contains(&hero.x));
+        for _ in 0..29 {
+            g.step(Input::default());
+        }
+        assert_eq!(g.battle.units[4].frenzy, 300);
+        for enemy in &g.battle.units[1..4] {
+            assert_eq!(enemy.stun, 90);
+            assert!(enemy.hp < enemy.max_hp);
+        }
+    }
+}
+
+#[test]
+fn test_manual_active_meteor_drop_rules() {
+    let setup = |points, ticks| {
+        let mut g = Game::new(19);
+        let b = &mut g.balls[0];
+        b.free(vec2(191., 325.), Vec2::default());
+        b.points = points;
+        b.field_ticks = ticks;
+        b.traits = 33;
+        g.combo = 11;
+        g.multiplier = 3;
+        g
+    };
+    for button in [
+        Input {
+            manual_drop: true,
+            ..Default::default()
+        },
+        Input {
+            plunge: true,
+            ..Default::default()
+        },
+    ] {
+        for (points, ticks) in [(3, 144), (4, 95), (4, 96)] {
+            let mut g = setup(points, ticks);
+            for _ in 0..3 {
+                g.step(button);
+            }
+            assert_eq!(g.metrics.manual_drops, 0);
+        }
+        for mode in [
+            Mode::Ready,
+            Mode::Launch,
+            Mode::Saucer,
+            Mode::Lock,
+            Mode::Furnace,
+        ] {
+            let mut g = setup(9, 200);
+            g.balls[0].mode = mode;
+            g.step(button);
+            assert_eq!(g.metrics.manual_drops, 0);
+        }
+        let mut g = setup(4, 97);
+        let x = screen_x(g.balls[0].p.x);
+        g.battle.spawn(Kind::Troll, x + 12., 2., &g.modules);
+        g.battle.spawn(Kind::Troll, x - 100., 2., &g.modules);
+        g.step(button);
+        assert_eq!(
+            (g.metrics.manual_drops, g.reload, g.combo, g.multiplier),
+            (1, 270, 11, 3)
+        );
+        let h = &g.battle.units[2];
+        assert_eq!(
+            (h.x, h.tier, h.traits, h.drop),
+            (x, 2, 33, DropKind::Tactical)
+        );
+        for _ in 0..29 {
+            g.step(Input::default());
+        }
+        assert_eq!(g.battle.units[0].stun, 60);
+        assert!(g.battle.units[0].hp < g.battle.units[0].max_hp);
+        assert_eq!((g.battle.units[1].stun, g.battle.units[2].frenzy), (0, 0));
+    }
+    let mut g = setup(4, 200);
+    g.balls[0].points = 10;
+    let mut best = g.balls[0].clone();
+    best.id = 2;
+    best.points = 14;
+    g.balls.push(best);
+    g.balls.push(Ball::new(3));
+    g.step(Input {
+        plunge: true,
+        ..Default::default()
+    });
+    assert!(g.power > 0. && g.metrics.manual_drops == 0);
+    assert_eq!(g.balls[2].mode, Mode::Ready);
+    g.step(Input {
+        plunge: true,
+        manual_drop: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        (
+            g.balls.len(),
+            g.balls[0].id,
+            g.metrics.manual_drops,
+            g.reload
+        ),
+        (2, 1, 1, 0)
+    );
+    assert!(g.battle.units.iter().any(|u| u.tier == 3));
+    g.step(Input::default());
+    assert_eq!(g.balls[1].mode, Mode::Launch);
+
+    let mut g = setup(5, 97);
+    g.balls.push(Ball::new(2));
+    g.step(Input {
+        manual_drop: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        (g.balls.len(), g.balls[0].mode, g.reload),
+        (1, Mode::Ready, 270)
+    );
+}
+
+#[test]
+fn test_casual_human_pilot_deterministic() {
+    fn replay() -> (Vec<u8>, Vec<u32>) {
+        let mut g = Game::new(19);
+        let mut pilot = Pilot::new(Strategy::CasualHuman, 19);
+        let mut delays = 0u16;
+        while g.frame < 36000 {
+            match g.phase {
+                Phase::Upgrade => {
+                    assert!(g.choose(pilot.pick(&g)));
+                }
+                Phase::Battle => {
+                    let input = pilot.input(&g);
+                    let frames = pilot.reaction_frames();
+                    if frames > 0 {
+                        assert!((180. ..=240.).contains(&(1000. * frames as f32 / 60.)));
+                        delays |= 1 << frames;
+                    }
+                    g.step(input);
+                }
+                _ => break,
+            }
+        }
+        assert!(matches!(g.phase, Phase::Victory | Phase::Defeat));
+        assert_eq!(delays.count_ones(), 4);
+        let mut packed = vec![];
+        g.pack(&mut packed);
+        (
+            serde_json::to_vec(&g).unwrap(),
+            packed.into_iter().map(f32::to_bits).collect(),
+        )
+    }
+    assert_eq!(replay(), replay());
 }

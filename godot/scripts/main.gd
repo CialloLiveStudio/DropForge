@@ -19,6 +19,7 @@ var rail:=PackedVector2Array()
 var slow_time:=0.0
 var manual:=false
 var seed_value:=19
+var space_pressed:=false
 var dragging:=false
 var drag_start:=0.0
 var drag_power:=0.0
@@ -60,6 +61,7 @@ func restart()->void:
 	play.tails.clear()
 	play.life.fill(0)
 	dragging=false
+	space_pressed=false
 	refresh(true)
 
 func refresh(rebuild:bool=false)->void:
@@ -78,16 +80,22 @@ func _process(delta:float)->void:
 	if manual or int(data[1])!=0:return
 	var left:=Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
 	var right:=Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
-	var plunger:=Input.is_key_pressed(KEY_SPACE) or dragging
+	var plunger:=space_pressed or Input.is_key_pressed(KEY_SPACE) or dragging
 	var dt:=delta*0.2 if slow_time>0 else delta
 	slow_time=maxf(0,slow_time-delta)
 	var cues:=bridge.step(dt,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 	if cues==0:return
-	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Barrage","Spinner","Kickback","Alarm","Shock"]
+	space_pressed=false
+	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact"]
 	if cues&(2<<17):slow_time=0.25
 	for i in SOUNDS.size():
 		if cues&(2<<i):audio.play_cue(SOUNDS[i])
 	refresh()
+
+func has_waiting_ball()->bool:
+	for i in int(data[11]):
+		if int(data[24+9*i])==0:return true
+	return false
 
 func choose(i:int)->void:
 	if bridge.choose(i):refresh(true)
@@ -95,6 +103,9 @@ func choose(i:int)->void:
 func _input(event:InputEvent)->void:
 	if manual or data.is_empty():return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if int(data[1])==0:
+			if event.keycode==KEY_S: bridge.request_manual_drop()
+			if event.keycode==KEY_SPACE: space_pressed=true
 		if int(data[1])==1 and event.keycode in [KEY_1,KEY_2,KEY_3]: choose(event.keycode-KEY_1)
 		if int(data[1])>=2 and event.keycode==KEY_ENTER: restart()
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
@@ -106,7 +117,7 @@ func _input(event:InputEvent)->void:
 			for i in 3:
 				if card_rect(i).has_point(pos):choose(i)
 		elif int(data[1])>=2:restart()
-		elif Rect2(678,160,26,216).has_point(pos):
+		elif Rect2(678,160,26,216).has_point(pos) and has_waiting_ball():
 			dragging=true
 			drag_start=pos.y
 			drag_power=0
