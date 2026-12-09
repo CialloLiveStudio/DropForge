@@ -14,7 +14,7 @@ struct DropForgeBridge {
     buffer: Vec<f32>,
     ints: Vec<i32>,
     accumulator: f64,
-    manual_pending: bool,
+
     #[init(val=Pilot::new(Strategy::Skilled,0))]
     pilot: Pilot,
 }
@@ -31,7 +31,7 @@ impl DropForgeBridge {
     #[func]
     fn new_game(&mut self, seed: i64) {
         self.accumulator = 0.;
-        self.manual_pending = false;
+
         self.game = Game::new(seed as u64);
         self.pilot = Pilot::new(Strategy::Skilled, seed as u64);
     }
@@ -41,7 +41,7 @@ impl DropForgeBridge {
     }
     #[func]
     fn request_manual_drop(&mut self) {
-        self.manual_pending = self.game.manual_candidate().is_some();
+        // Compatibility entry point for older cabinets.
     }
     #[func]
     fn step(
@@ -61,7 +61,7 @@ impl DropForgeBridge {
                 right,
                 plunge,
                 nudge,
-                manual_drop: std::mem::take(&mut self.manual_pending),
+                manual_drop: false,
                 drag: (drag >= 0.).then_some(drag),
             });
             for e in events {
@@ -79,7 +79,7 @@ impl DropForgeBridge {
                     "Charge",
                     "Pulse",
                     "Drop",
-                    "Meteor",
+                    "BoostEjector",
                     "Spinner",
                     "Kickback",
                     "Alarm",
@@ -94,6 +94,7 @@ impl DropForgeBridge {
                     "Cannon",
                     "Overclock",
                     "UltImpact",
+                    "Revive",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)
@@ -111,33 +112,7 @@ impl DropForgeBridge {
     /// to settle the four squads before starting the first flag.
     #[func]
     fn showcase_formation(&mut self) {
-        let field = &mut self.game.battle;
-        field.quota = 0;
-        let mut rng = Rng::new(19);
-        for (kind, affix) in [
-            (Kind::Ranger, 16),
-            (Kind::Mage, 32),
-            (Kind::Vanguard, 1),
-            (Kind::Knight, 2),
-        ] {
-            for member in 0..4 {
-                let hero = member == 3;
-                field.spawn(
-                    if hero { Kind::Elite } else { kind },
-                    CAMP + 35.,
-                    1.,
-                    &self.game.modules,
-                );
-                let unit = field.units.last_mut().unwrap();
-                unit.tier = if hero { 2 } else { 0 };
-                unit.traits = affix;
-            }
-        }
-        for _ in 0..1000 {
-            field.step(1, &mut rng);
-        }
-        field.next_flag(1);
-        field.step(1, &mut rng);
+        self.game.showcase_scene(0);
     }
     #[func]
     fn showcase_scene(&mut self, scene: i32) {
@@ -154,9 +129,14 @@ impl DropForgeBridge {
     }
     #[func]
     fn replay_step(&mut self) {
-        let mut input = self.pilot.input(&self.game);
-        input.manual_drop |= std::mem::take(&mut self.manual_pending);
+        let input = self.pilot.input(&self.game);
+
         self.game.step(input);
+    }
+    #[func]
+    fn round_snapshot(&mut self) -> PackedFloat32Array {
+        self.game.pack_round(&mut self.buffer);
+        PackedFloat32Array::from(self.buffer.as_slice())
     }
     #[func]
     fn snapshot(&mut self) -> PackedFloat32Array {
@@ -180,7 +160,7 @@ impl DropForgeBridge {
     }
     #[func]
     fn options(&self) -> PackedInt32Array {
-        self.game.offers.iter().map(|m| *m as i32).collect()
+        self.cyber_rewards()
     }
     #[func]
     fn choose(&mut self, slot: i32) -> bool {

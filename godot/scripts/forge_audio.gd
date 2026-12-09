@@ -2,9 +2,10 @@ extends Node
 
 const RATE:=22050
 const STEPS:=[0,3,5,7,10]
-const NOTES:={"Sandy":-5,"IceGlitch":-2,"Defuse":-7,"Heartbeat":-24,"Plunge":0,"Clack":2,"Pop":4,"Ramp":7,"Orbit":9,"Barrage":0,"Multi":12,
+const NOTES:={"BoostEjector":7,"Revive":12,"Quickhack":9,"Resolution":-12,"Overclock":4,"UltImpact":-8,"Cannon":0,"Sandy":-5,"IceGlitch":-2,"Defuse":-7,"Heartbeat":-24,"Plunge":0,"Clack":2,"Pop":4,"Ramp":7,"Orbit":9,"Barrage":0,"Multi":12,
 	"Drain":-12,"Skill":12,"Sling":2,"Charge":7,"Pulse":4,"Drop":0,"Spinner":9,
 	"Kickback":2,"Alarm":-10,"Shock":-12,"Meteor":0,"MeteorImpact":-12,"Chevron":7,"Surge":12,"BallReady":12}
+var enabled:=true
 var samples:Dictionary={}
 var players:Array[AudioStreamPlayer]=[]
 var voice:=0
@@ -22,6 +23,7 @@ func combo_pitch(combo:int)->float:
 	return pow(2,(float(STEPS[n%5])+12*(n/5))/12)
 
 func play_cue(cue:String,pitch:=1.0)->void:
+	if not enabled:return
 	var player:=players[voice]
 	voice=(voice+1)%players.size()
 	player.stream=samples[cue]
@@ -29,7 +31,7 @@ func play_cue(cue:String,pitch:=1.0)->void:
 	player.play()
 
 func synthesize(cue:String)->AudioStreamWAV:
-	var chord:=cue in ["Barrage","Meteor","MeteorImpact","Shock","Chevron","Surge","Multi","Skill"]
+	var chord:=cue in ["Barrage","Meteor","MeteorImpact","Shock","Chevron","Surge","Multi","Skill","Resolution","Overclock","UltImpact","Cannon","Revive"]
 	var duration:=0.72 if chord or cue=="BallReady" else (0.10 if cue in ["Clack","Spinner"] else 0.32)
 	var hz:=185*pow(2,float(NOTES[cue])/12)
 	var data:=PackedByteArray()
@@ -45,6 +47,12 @@ func synthesize(cue:String)->AudioStreamWAV:
 			note+=0.26*sin(TAU*(52*t+0.9*(1-exp(-20*t))))*exp(-11*t)
 		var noise:=fmod(sin(i*78.233)*43758.5453,1.0)
 		match cue:
+			"BoostEjector":note=0.70*sin(a*(0.65+2.5*t))+0.14*noise
+			"Quickhack":note=sin(a*(1.0+floor(t*27)/4))*exp(-7*t)
+			"Revive":
+				note=0.5*sin(a)*exp(-6*t)
+				if t>0.13:note+=sin(1.5*TAU*hz*(t-0.13))*exp(-6*(t-0.13))
+			"Resolution":note=0.55*note+0.48*sin(TAU*(64*t+2*(1-exp(-18*t))))+0.20*noise*exp(-8*t)
 			"Sandy":note=(0.28*noise+0.7*sin(a*(4.5-6*t)))*sin(PI*t/duration)
 			"Heartbeat":note=sin(TAU*49*t)*(exp(-32*t)+0.75*exp(-40*absf(t-0.14)))
 			"IceGlitch":note=0.75*noise*float((i/138)%3!=0)+0.25*sin(a*4)

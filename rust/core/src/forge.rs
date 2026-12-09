@@ -97,7 +97,7 @@ pub fn gate_tip(open: f32) -> Vec2 {
 }
 pub const POD: Vec2 = vec2(265., 137.);
 pub const POD_MOUTH: f32 = 20.;
-pub const POD_FIELD: f32 = 2.1 * RADIUS;
+pub const TRAUMA: Vec2 = vec2(190., 123.);
 pub const POST_TICKS: u16 = 330;
 pub const LOCK: Vec2 = vec2(340., 138.);
 pub const RAMP: Vec2 = vec2(65., 241.);
@@ -168,8 +168,7 @@ pub enum Mode {
     Saucer,
     LeftOrbit,
     Divert,
-    Deployed,
-    Magnetic,
+    BoostEjector = 11,
     Swivel,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -194,10 +193,10 @@ pub enum Hit {
     SaucerReward,
     PostSave,
     Kickback,
-    Meteor,
+    Boost,
+    Trauma,
     Eject,
     SwivelFire,
-    Crystal(usize),
     Ice(IceKind),
     FlipperTouch,
 }
@@ -217,6 +216,8 @@ pub struct Ball {
     pub support: bool,
     pub toy_hits: u8,
     pub streak: u8,
+    eject_cooldown: u16,
+    pub trauma_active: bool,
     pub ice_mask: u8,
     overlap: u16,
     pub return_contact: bool,
@@ -224,13 +225,10 @@ pub struct Ball {
     pub points: u16,
     pub traits: u16,
     pub class: crate::Ultimate,
-    pub binding: crate::Module,
     pub pips: u8,
     pub swivel_clock: u16,
     nest_left: u8,
     nest_armed: bool,
-    pub pop_chain: u8,
-    pub crystals: u8,
     pub hardware: [u8; 4],
     pub hit_delay: u8,
     pub shadow: u16,
@@ -259,6 +257,8 @@ impl Ball {
             support: false,
             toy_hits: 0,
             streak: 0,
+            eject_cooldown: 0,
+            trauma_active: false,
             ice_mask: 0,
             overlap: 0,
             return_contact: false,
@@ -266,13 +266,10 @@ impl Ball {
             points: 0,
             traits: 0,
             class: crate::Ultimate::Jaunt,
-            binding: crate::Module::Bumper,
             pips: 0,
             swivel_clock: 0,
             nest_left: 0,
             nest_armed: false,
-            pop_chain: 0,
-            crystals: 0,
             hit_delay: 0,
             shadow: 0,
             p: FEED,
@@ -307,10 +304,14 @@ impl Ball {
         across >= 0. && self.p.y >= left.y + across * (right.y - left.y)
     }
     pub fn radius(&self) -> f32 {
-        if self.support && self.core == CoreType::NanoSplit {
-            RADIUS * 0.62
+        if self.support { RADIUS * 0.72 } else { RADIUS }
+    }
+    /// Opacity falls from one to zero during the last second.
+    pub fn micro_fade(&self) -> f32 {
+        if self.support {
+            (f32::from(self.shadow) / 240.).min(1.)
         } else {
-            RADIUS
+            1.
         }
     }
     pub fn gravity(&self) -> f32 {
@@ -356,8 +357,15 @@ impl Ball {
             direction * (1160. * self.core.speed() / self.core.mass()),
         );
     }
+    fn clamp_speed(&mut self) {
+        let speed = self.vel.len();
+        let limit = 1850. * self.core.speed();
+        if speed > limit {
+            self.vel = self.vel * (limit / speed);
+        }
+    }
     fn guided(&mut self, hits: &mut Vec<Hit>) {
-        if matches!(self.mode, Mode::Ready | Mode::Deployed) {
+        if self.mode == Mode::Ready {
             return;
         }
         self.timer += 1;
@@ -368,18 +376,14 @@ impl Ball {
             }
             return;
         }
-        if self.mode == Mode::Magnetic {
-            // Spiral from the contacted rim toward the chute over a fifth of a second.
-            let t = (self.timer as f32 / 48.).min(1.);
-            let offset = self.start - POD;
-            let bend = t * if offset.perp().dot(self.vel) < 0. {
-                -1.2
-            } else {
-                1.2
-            };
-            self.p = POD + (offset * bend.cos() + offset.perp() * bend.sin()) * (1. - t * t);
-            if self.timer >= 48 {
-                hits.push(Hit::Meteor);
+        if self.mode == Mode::BoostEjector {
+            if self.timer >= 60 {
+                let sweep = f32::from(self.swivel_clock % 379) / 379.;
+                self.free(
+                    POD + vec2(18., 22.),
+                    vec2(120. + 180. * sweep, 760. - 100. * sweep) * self.core.speed(),
+                );
+                self.eject_cooldown = 360;
             }
             return;
         }
@@ -484,6 +488,7 @@ impl Ball {
         heavy: u8,
         hits: &mut Vec<Hit>,
     ) {
+        self.eject_cooldown = self.eject_cooldown.saturating_sub(1);
         self.swivel_clock = self.swivel_clock.wrapping_add(1);
         if self.mode != Mode::Ready && !self.in_plunger_lane() {
             self.field_ticks = self.field_ticks.saturating_add(1);
@@ -491,6 +496,7 @@ impl Ball {
         self.hit_delay = self.hit_delay.saturating_sub(1);
         if self.mode != Mode::Free {
             self.guided(hits);
+            self.clamp_speed();
             return;
         }
         self.debounce = self.debounce.saturating_sub(1);
@@ -661,26 +667,21 @@ impl Ball {
                 self.track(Mode::Swivel);
                 break;
             }
-            for (i, at) in CRYSTALS.iter().enumerate() {
-                if self.crystals & (1 << i) != 0
-                    && distance_to_segment(*at, prev, self.p).len() <= 14.
-                {
-                    hits.push(Hit::Crystal(i));
-                }
+            if self.trauma_active
+                && self.overlap & 512 == 0
+                && distance_to_segment(TRAUMA, prev, self.p).len() <= ball_radius + 10.
+            {
+                self.overlap |= 512;
+                hits.push(Hit::Trauma);
+            } else if (self.p - TRAUMA).len() > ball_radius + 11. {
+                self.overlap &= !512;
             }
-            let offset = distance_to_segment(POD, prev, self.p);
-            if offset.len() <= POD_MOUTH && self.pips >= 3 {
+            if self.eject_cooldown == 0 && distance_to_segment(POD, prev, self.p).len() <= POD_MOUTH
+            {
                 self.p = POD;
-                hits.push(Hit::Meteor);
-                break;
-            }
-            if self.pips >= 3 && offset.len() <= POD_MOUTH + POD_FIELD {
-                self.p = POD - offset;
-                self.track(Mode::Magnetic);
-                // A captured prism ball completes its trip even if its shadow expires.
-                if !self.support {
-                    self.shadow = 0;
-                }
+                self.vel = Vec2::default();
+                self.track(Mode::BoostEjector);
+                hits.push(Hit::Boost);
                 break;
             }
             if distance_to_segment(SAUCER, prev, self.p).len() < 13. {
@@ -877,11 +878,7 @@ impl Ball {
                 .min(0.);
             self.vel =
                 self.vel - best.normal * ((1. + restitution * self.core.restitution()) * inward);
-            let speed = self.vel.len();
-            let limit = 1500. * self.core.speed();
-            if speed > limit {
-                self.vel = self.vel * (limit / speed);
-            }
+            self.clamp_speed();
         }
         // A contact jam may exhaust the solver budget while a bat is still rotating.
         // Resolve its final pose before handing the ball to the next substep.
@@ -894,6 +891,7 @@ impl Ball {
                 }
             }
         }
+        self.clamp_speed();
         self.slow = if self.vel.len() < 40. {
             self.slow + 1
         } else {

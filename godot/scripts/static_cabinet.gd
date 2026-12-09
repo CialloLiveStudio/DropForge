@@ -1,14 +1,20 @@
 extends "res://scripts/forge_art.gd"
 
-var badges:Array[Sprite2D]=[]
-var labels:Array[Label]=[]
+var wet := ShaderMaterial.new()
+var atmosphere := ColorRect.new()
 
 func _ready()->void:
 	sprite("playfield_edgerunner_hd",Vector2(360,364),Vector2(640,584),self)
-	# Map the painted deck into the three FFI ground lanes at 935, 946 and 957.
+	var dim := ColorRect.new()
+	dim.position = Vector2(40,72)
+	dim.size = Vector2(640,584)
+	dim.color = Color("#070A16", 0.34)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
+	# Map the painted deck into the projected roadway.
 	var bridge:=tex("bridge_nightcity_hd")
-	var source:=[0.,172.,225.,308.]
-	var dest:=[692.,925.,967.,1000.]
+	var source:=[0.,180.,238.,308.]
+	var dest:=[692.,813.,856.,1000.]
 	for i in 3:
 		var strip:=Sprite2D.new()
 		strip.texture=bridge
@@ -18,11 +24,14 @@ func _ready()->void:
 		strip.position.y=dest[i]
 		strip.scale.y=(dest[i+1]-dest[i])/strip.region_rect.size.y
 		add_child(strip)
+	atmosphere.position=Vector2(0,692)
+	atmosphere.size=Vector2(720,308)
+	atmosphere.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	add_child(atmosphere)
 	var rain:=ColorRect.new()
 	rain.position=Vector2(0,692)
 	rain.size=Vector2(720,308)
 	rain.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var wet:=ShaderMaterial.new()
 	wet.shader=preload("res://shaders/cyber_rain.gdshader")
 	rain.material=wet
 	add_child(rain)
@@ -41,24 +50,3 @@ func _ready()->void:
 		rail.antialiased=true
 		rail.points=PackedVector2Array([point(endpoints[i]),point(endpoints[i+1])])
 		add_child(rail)
-	for i in 4:
-		var pos:=point([Vector2(190,248),Vector2(83,211),Vector2(286,292),Vector2(188,363)][i])
-		var badge:=Sprite2D.new()
-		badge.position=pos
-		add_child(badge)
-		badges.append(badge)
-		var title:=Label.new()
-		title.position=pos+Vector2(15,-9)
-		title.add_theme_font_override("font",FONT)
-		title.add_theme_font_size_override("font_size",13)
-		title.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		add_child(title)
-		labels.append(title)
-
-func install(mods:PackedInt32Array)->void:
-	for i in 4:
-		var hero:=int(host.table.classes[mods[i]])
-		badges[i].texture=host.play.registry.textures[8+hero]
-		badges[i].scale=Vector2.ONE*34/badges[i].texture.get_height()
-		labels[i].text=CLASSES[hero]
-		labels[i].modulate=CLASS_COLORS[hero]

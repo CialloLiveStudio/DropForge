@@ -18,17 +18,15 @@ var glitch:=ShaderMaterial.new()
 var glitch_left:=0.0
 var flash_frames:=0
 var impact_cooldown:=0.0
-var heartbeat_left:=0.0
 var table:Dictionary
 var data:=PackedFloat32Array()
-var installed:=PackedInt32Array()
-var offers:=PackedInt32Array()
+var round_state := RoundView.new()
+var bridge_time := 0.0
+var last_frame := 0
 var lane_points:=PackedVector2Array()
 var target_points:=PackedVector2Array()
 var last_pop:=-99
 var nest_note:=0
-var last_big_ult:=-1
-var stop_left:=0.0
 var shake_left:=0.0
 var manual:=false
 var seed_value:=19
@@ -84,18 +82,14 @@ func _ready()->void:
 func restart()->void:
 	if not manual: seed_value=randi()
 	bridge.new_game(seed_value)
-	last_big_ult=-1
-	stop_left=0.0
+	bridge_time=0.0
+	last_frame=0
 	shake_left=0.0
 	$CabinetMount.position=Vector2.ZERO
-	play.trail.reset()
-	play.breach_frame.fill(-100)
-	play.last_whoosh=-60
+	play.reset()
 	glitch_left=0
 	impact_cooldown=0
 	impact.hide()
-	play.tails.clear()
-	play.death_frames.clear()
 	dragging=false
 	space_pressed=false
 	refresh(true)
@@ -104,13 +98,20 @@ func refresh(rebuild:bool=false)->void:
 	data=bridge.snapshot()
 	cyber=bridge.cyber_state()
 	field=bridge.cyber_field()
+	round_state.unpack(bridge.round_snapshot())
+	var frame := int(data[0])
 	if rebuild:
-		var j:=17+int(data[11])*9+12
-		installed.clear()
-		for i in 4: installed.append(int(data[j+i*6]))
-		cabinet.install(installed)
+		last_frame = frame
+	bridge_time += maxf(0, frame-last_frame) * round_state.speed / 60.0
+	last_frame = frame
+	cabinet.atmosphere.color=Color("#0A1222",0.10 if round_state.resolving else 0.31)
+	cabinet.wet.set_shader_parameter("bridge_time",bridge_time)
+	if not round_state.resolving:
+		glitch_left=0
+		impact.hide()
+		shake_left=0
+		$CabinetMount.position=Vector2.ZERO
 	if int(data[1])==1:
-		offers=bridge.options()
 		rewards=bridge.cyber_rewards()
 	play.update_effects()
 	play.queue_redraw()
@@ -121,7 +122,7 @@ func ball_core(i:int)->int:
 	return cyber[16+cyber[13]+8*i]
 
 func trigger_impact()->void:
-	if impact_cooldown>0:return
+	if not round_state.resolving or impact_cooldown>0:return
 	impact_cooldown=0.8
 	glitch_left=0.08
 	flash_frames=2
@@ -139,56 +140,48 @@ func advance_fx(delta:float)->void:
 		glitch.set_shader_parameter("strength",glitch_left/0.08)
 		impact.visible=glitch_left>0
 
-func cyber_cues(cues:int)->void:
-	for i in 6:
-		if cues & (2<<(22+i)):
-			if i!=2:trigger_impact()
-			audio.play_cue(["Defuse","IceGlitch","IceGlitch","Barrage","Shock","Pulse"][i])
-			if i<2:play.breach(i)
+const SOUNDS := ["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","BoostEjector","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge","BallReady","Defuse","IceGlitch","IceGlitch","Cannon","Overclock","UltImpact","Revive"]
+
+func tick(delta:float,left:bool,right:bool,plunge:bool,nudge:bool,pull:float)->void:
+	advance_fx(delta)
+	var previous_beat := round_state.beat
+	var was_resolving := round_state.resolving
+	var cues:=bridge.step(delta,left,right,plunge,nudge,pull)
+	if cues==0:return
+	space_pressed=false
+	refresh()
+	if not was_resolving and round_state.resolving:
+		audio.play_cue("Resolution")
+	if previous_beat<24 and round_state.beat>=24:
+		for i in round_state.enemies:
+			if round_state.enemy(i,RoundView.Enemy.STUN)>0:
+				audio.play_cue("Quickhack")
+				break
+	if round_state.resolving and (cues & (2<<27) or round_state.raw[-1]>0):
+		trigger_impact()
+		shake_left=0.15
+	var t:=0.15-shake_left
+	$CabinetMount.position=Vector2(cos(t*154),sin(t*122))*4.0*pow(shake_left/0.15,2)
+	shake_left=maxf(0,shake_left-delta)
+	for i in SOUNDS.size():
+		if not cues & (2<<i):continue
+		var pitch:=1.0
+		if i==2:
+			nest_note=mini(9,nest_note+1) if int(data[0])-last_pop<=24 else 0
+			last_pop=int(data[0])
+			pitch=audio.combo_pitch(nest_note)
+		if i in [22,23]:play.breach(i-22)
+		audio.play_cue(SOUNDS[i],pitch)
 
 func _process(delta:float)->void:
 	if manual:return
-	advance_fx(delta)
-	heartbeat_left=maxf(0,heartbeat_left-delta)
-	if int(data[1])==0 and cyber[7] and heartbeat_left<=0:
-		audio.play_cue("Heartbeat")
-		heartbeat_left=0.54 if cyber[8] else 0.72
-	shake_left=maxf(0,shake_left-delta)
-	var t:=0.15-shake_left
-	$CabinetMount.position=Vector2(cos(t*154),sin(t*122)) * 3.4 * pow(shake_left/0.15,2)
-	if stop_left>0:
-		stop_left=maxf(0,stop_left-delta)
+	if int(data[1])!=0:
+		advance_fx(delta)
 		return
-	if int(data[1])!=0:return
 	var left:=Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
 	var right:=Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
 	var plunger:=space_pressed or Input.is_key_pressed(KEY_SPACE) or dragging
-	var cues:=bridge.step(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
-	if cues==0:return
-	space_pressed=false
-	cyber_cues(cues)
-	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge","BallReady"]
-	if cues&((2<<5)|(2<<13)|(2<<17)|(2<<18)|(2<<20)):
-		stop_left=0.035
-		shake_left=0.15
-	for i in SOUNDS.size():
-		if cues&(2<<i):
-			var pitch:=1.0
-			if i==2:
-				nest_note=mini(9,nest_note+1) if int(data[0])-last_pop<=24 else 0
-				last_pop=int(data[0])
-				pitch=audio.combo_pitch(nest_note)
-			elif i in [3,4,10,11,12,19]:pitch=audio.combo_pitch(int(data[15]))
-			audio.play_cue(SOUNDS[i],pitch)
-	refresh()
-	var fx:=forge_offset(data)+5+6*int(data[12])
-	for i in int(data[fx]):
-		var cast_frame:=int(data[0]-data[fx+5+i*5])
-		if int(data[fx+1+i*5])==4 and cast_frame>last_big_ult:
-			last_big_ult=cast_frame
-			stop_left=0.030
-			shake_left=0.15
-			audio.play_cue("Barrage")
+	tick(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 
 func has_waiting_ball()->bool:
 	for i in int(data[11]):
@@ -198,14 +191,12 @@ func has_waiting_ball()->bool:
 func choose(i:int)->void:
 	if bridge.choose(i):
 		refresh(true)
-		var status:=play.unit_details(data)+12*int(data[12])
-		if data[status+2]>0 and data[status+1]==0:audio.play_cue("BallReady")
+		audio.play_cue("BallReady")
 
 func _input(event:InputEvent)->void:
 	if manual or data.is_empty():return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if int(data[1])==0:
-			if event.keycode==KEY_S: bridge.request_manual_drop()
 			if event.keycode==KEY_SPACE: space_pressed=true
 		if int(data[1])==1 and event.keycode in [KEY_1,KEY_2,KEY_3]: choose(event.keycode-KEY_1)
 		if int(data[1])>=2 and event.keycode==KEY_ENTER: restart()

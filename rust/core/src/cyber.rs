@@ -18,7 +18,7 @@ impl CoreType {
         Self::BlackwallGhost,
     ];
     pub fn speed(self) -> f32 {
-        if self == Self::Sandevistan { 1.22 } else { 1. }
+        if self == Self::Sandevistan { 1.10 } else { 1. }
     }
     pub fn mass(self) -> f32 {
         if self == Self::GorillaHeavy { 1.6 } else { 1. }
@@ -37,7 +37,7 @@ pub enum Daemon {
     ArcJump,
     SandyResonance,
     NoSafetyOverdrive,
-    NeuralRecycle,
+    ShieldCounter,
     IceFeedback,
     ShatterSplit,
     HighVoltageCombo,
@@ -49,7 +49,7 @@ impl Daemon {
         Self::ArcJump,
         Self::SandyResonance,
         Self::NoSafetyOverdrive,
-        Self::NeuralRecycle,
+        Self::ShieldCounter,
         Self::IceFeedback,
         Self::ShatterSplit,
         Self::HighVoltageCombo,

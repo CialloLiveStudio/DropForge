@@ -3,12 +3,15 @@ extends "res://scripts/forge_art.gd"
 var pool:=preload("res://scripts/animated_unit_pool.gd").new()
 var trail:=preload("res://scripts/sandevistan_trail.gd").new()
 var breach_frame:=[-100,-100]
-var last_whoosh:=-60
 var registry=pool.registry
 var units:Array[AnimatedSprite2D]=pool.units
-var bumpers:Array[Sprite2D]=[]
 var tails:Dictionary={}
-var death_frames:Dictionary={}
+var shattered:Dictionary={}
+var alive_ids:Dictionary={}
+var last_pose_frame:=-1
+var image_count:=0
+var last_ghost_beat:=-2
+var lock_frame:=-1
 var shadow:=GradientTexture2D.new()
 var fragments:=Node2D.new()
 
@@ -24,75 +27,85 @@ func _ready()->void:
 	shadow.fill=GradientTexture2D.FILL_RADIAL
 	shadow.fill_from=Vector2(0.5,0.5)
 	shadow.fill_to=Vector2(1,0.5)
-	for p in host.table.pops:
-		bumpers.append(sprite("prop_bumper_idle",point(p),Vector2.ONE,self))
 
-func unit_details(s:PackedFloat32Array)->int:
-	var rewards:=cabinet_offset(s)+14+3*int(s[11])
-	var embers:=rewards+1+3*int(s[rewards])
-	return embers+1+3*int(s[embers])
+func reset()->void:
+	tails.clear()
+	trail.reset()
+	breach_frame.fill(-100)
+	last_ghost_beat=-2
+	shattered.clear()
+	alive_ids.clear()
+	last_pose_frame=-1
+	lock_frame=-1
+	image_count=0
 
 func update_effects()->void:
 	var s:PackedFloat32Array=host.data
-	var sample_trail:=trail.sample(int(s[0]))
+	var r:RoundView=host.round_state
+	var frame:=int(s[0])
 	var seen:Dictionary={}
-	for i in int(s[11]):
+	var locked:=false
+	for i in r.balls:
 		var j:=17+9*i
-		var id:=int(s[j])
+		var id:=int(r.ball(i,RoundView.Ball.ID))
 		var pos:=Vector2(s[j+1],s[j+2])
 		var tail:PackedVector2Array=tails.get(id,PackedVector2Array())
-		if tail.size()>0 and tail[-1].distance_to(pos)>45:tail.clear()
-		if sample_trail and tail.size()>0:
-			var core:int=host.ball_core(i)
-			var speed:=pos.distance_to(tail[-1])
-			if speed>(2.0 if core==0 or host.cyber[10]>0 else 7.0):
-				var image:=tex(CORES[core])
-				trail.emit(image,tail[-1],ball_size()/image.get_size())
-				if core==0 and s[0]-last_whoosh>=42:
-					last_whoosh=int(s[0])
-					host.audio.play_cue("Sandy")
-		tail.append(pos)
-		if tail.size()>6:tail.remove_at(0)
+		if not tail.is_empty() and tail[-1].distance_to(pos)>45:tail.clear()
+		if frame!=last_pose_frame or tail.is_empty():tail.append(pos)
+		if tail.size()>5:tail.remove_at(0)
 		seen[id]=tail
+		locked = locked or int(s[j+7])==EJECTOR_MODE
 	tails=seen
-	var bays:=29+int(s[11])*9
-	for bumper in bumpers:
-		var hit:=s[bays+1]/14 if bumper.position.distance_to(Vector2(s[bays+4],s[bays+5]))<2 else 0.
-		bumper.texture=tex("prop_bumper_lit" if hit>0 else "prop_bumper_idle")
-		var radius:float=[15.,13.,17.][int(s[bays])]
-		bumper.scale=(2*radius*Vector2(1.8,1.25)+Vector2(7,-6)*hit)/bumper.texture.get_size()
-		bumper.material=pool.flash if hit>=0.90 else null
-	var unit_start:=bays+24
-	var count:=int(s[12])
-	var anim:=forge_offset(s)+5
-	remember_deaths(s,anim+6*count)
+	if not locked:lock_frame=-1
+	elif lock_frame<0:lock_frame=frame
+	pool.resize_active(r.heroes+r.enemies)
+	for i in r.heroes:
+		var lane:=int(r.hero(i,RoundView.Hero.LANE))
+		var foot:=pool.foot_point(r.hero(i,RoundView.Hero.X),r.hero(i,RoundView.Hero.Y),lane,true)
+		var start:int=[1,72,24,49][i]
+		var attack:=r.resolving and r.hero(i,RoundView.Hero.ANIM)>0 and r.beat<start+38
+		if i==1:
+			foot.y-=dash_lift(r.beat)
+		pool.pose(i,RoundView.HERO_KINDS[i],foot,lane,host.bridge_time,attack,r.hero(i,RoundView.Hero.DOWN)>0,0)
+	var dash:=r.resolving and r.beat>=72 and r.beat<129 and r.hero(1,RoundView.Hero.DOWN)==0
+	if dash and frame!=last_pose_frame:
+		if r.beat-last_ghost_beat>=2:
+			last_ghost_beat=r.beat
+			trail.emit_pose(units[1],units[1].position)
+		for i in range(image_count,r.images):
+			var p:=r.afterimage(i)
+			trail.emit_pose(units[1],pool.foot_point(p.x,p.y,2,true)-Vector2(0,dash_lift(r.beat)))
+	elif not dash and last_ghost_beat>=0:
+		trail.reset()
+		last_ghost_beat=-2
+	image_count=r.images
+	last_pose_frame=frame
+	for i in r.enemies:
+		var slot:=r.heroes+i
+		var kind:=int(r.enemy(i,RoundView.Enemy.KIND))
+		var id:=int(r.enemy(i,RoundView.Enemy.ID))
+		var lane:=int(r.enemy(i,RoundView.Enemy.LANE))
+		var foot:=pool.foot_point(r.enemy(i,RoundView.Enemy.X),r.enemy(i,RoundView.Enemy.Y),lane,false)
+		var alive:=r.enemy(i,RoundView.Enemy.HP)>0
+		var body:=units[slot]
+		if not alive and alive_ids.get(id,false):
+			shattered[id]=[frame,body.position,body.sprite_frames.get_frame_texture(body.animation,body.frame),registry.heights[kind]]
+		alive_ids[id]=alive
+		var attack_beat:=136+16*i
+		var attack:=r.beat>=attack_beat and r.beat<attack_beat+16 and r.enemy(i,RoundView.Enemy.STUN)==0
+		var recoil:=0.0
+		if r.resolving:
+			if r.beat>=49 and r.enemy(i,RoundView.Enemy.ARMOR_BREAK)>0:recoil=1-smoothstep(49,60,r.beat)
+			if r.enemy(i,RoundView.Enemy.STUN)>0 and r.beat<36:recoil=1-smoothstep(24,36,r.beat)
+		if kind in [19,20]:foot.y-=9.0+3.0*sin(host.bridge_time*3+i)
+		pool.pose(slot,kind,foot,lane,host.bridge_time,attack,false,recoil)
+		body.visible=alive
+	for id in shattered.keys():
+		if frame-int(shattered[id][0])>=48:shattered.erase(id)
 	fragments.queue_redraw()
-	pool.resize_active(count)
-	for i in count:
-		var j:=unit_start+i*9
-		pool.pose(i,int(s[j+2]),Vector2(s[j],s[j+1]),s[j+3]>0,int(s[anim+2]),s[anim+3],s[j+5]>0)
-		anim+=6
-	var tail:=unit_details(s)+12*count
-	for k in int(s[tail+3]):
-		var z:=tail+4+8*k
-		if int(s[z])!=1 or int(s[z+7])<0:continue
-		var path:=jaunt_path(int(s[z+1]),s[z+2],s[z+3],s[z+4])
-		var progress:=(1-s[z+5]/s[z+6])*(path.size()-1)
-		var segment:=mini(int(progress),path.size()-2)
-		units[int(s[z+7])].position=path[segment].lerp(path[segment+1],fmod(progress,1))
 
-	for k in int(s[tail+3]):
-		var zone:=tail+4+k*8
-		var caster:=int(s[zone+7])
-		var casting:=int(s[zone])==1 or s[zone+6]-s[zone+5]<14
-		if sample_trail and casting and caster>=0 and caster<count:
-			var body:=units[caster]
-			var image:=body.sprite_frames.get_frame_texture(body.animation,body.frame)
-			var center:=body.position+((body.offset+image.get_size()/2)*body.scale).rotated(body.rotation)
-			trail.emit(image,center,body.scale,body.rotation)
-
-func ball_size()->Vector2:
-	return float(host.table.ball_radius)*2*Vector2(1.8,1.25)+Vector2(8,8)
+func dash_lift(beat:int)->float:
+	return 75.0*smoothstep(72,83,beat)*(1.0-smoothstep(110,128,beat))
 
 func draw_ice()->void:
 	var f:PackedFloat32Array=host.field
@@ -104,40 +117,15 @@ func draw_ice()->void:
 		if kind==0:
 			draw_arc(p,24,-PI/2,-PI/2+TAU*f[j+3]/300,40,RED,3)
 			label(p.x-15,p.y-29,"%.1fs"%(f[j+3]/60),12,PAPER)
+		elif kind==1:
+			box(p.x-30,p.y+17,66,15,INK)
+			label(p.x-25,p.y+29,"ICE LOCK",11,RED)
 		elif kind==2:
 			draw_arc(p,26+5*sin(host.data[0]*0.12),0,TAU,32,MINT,2)
 	var arcs:=1+5*int(f[0])
 	for i in int(f[arcs]):
 		var j:=arcs+1+i*7
 		draw_line(Vector2(f[j+1],f[j+2]),Vector2(f[j+3],f[j+4]),RED if f[j+6]==0 else MINT,2)
-
-func death_key(s:PackedFloat32Array,j:int)->Vector3:
-	return Vector3(s[0]-s[j+4],s[j+1],s[j+3])
-
-func remember_deaths(s:PackedFloat32Array,events:int)->void:
-	var active:Dictionary={}
-	for i in int(s[events]):
-		var j:=events+1+5*i
-		if int(s[j])!=3:continue
-		var key:=death_key(s,j)
-		var kind:=int(s[j+1])
-		if death_frames.has(key):
-			active[key]=death_frames[key]
-			continue
-		# Death carries archetype and X but no entity ID. Resolve the closest
-		# previous pose before compacted FFI rows reuse those pool slots.
-		var frame:AtlasTexture=registry.textures[kind]
-		var ground:=946.
-		var nearest:=INF
-		for k in pool.used:
-			var body:=units[k]
-			var distance:=absf(body.position.x-s[j+3])
-			if body.sprite_frames==registry.frames[kind] and distance<nearest:
-				frame=body.sprite_frames.get_frame_texture(body.animation,body.frame)
-				ground=body.position.y
-				nearest=distance
-		active[key]=[frame,ground]
-	death_frames=active
 
 func soft(pos:Vector2,size:Vector2,tint:Color)->void:
 	draw_texture_rect(shadow,Rect2(pos-size/2,size),false,tint)
@@ -151,7 +139,7 @@ func _draw()->void:
 	var bats:=17+9*int(s[11])
 	var bays:=bats+12
 	var c:=cabinet_offset(s)
-	var forge:=forge_offset(s)
+	var forge:=forge_index(s)
 	# The painted flipper's pivot is (44,48), and its nose is at (247,49).
 	for i in 3:
 		var j:=bats+4*i
@@ -183,15 +171,24 @@ func _draw()->void:
 		draw_set_transform_matrix(Transform2D(across,down,origin))
 		draw_texture(tex("prop_slingshot"),Vector2.ZERO)
 		draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-		if int(s[forge+2])&(1<<i):
-			prop("prop_siege_crystal",point([host.table.crystal_left,host.table.crystal_right][i]),Vector2(58,46))
-	for p in bumpers:soft(p.position+Vector2(1,7),p.scale*p.texture.get_size(),Color.BLACK)
-	prop("prop_drop_pod",point(host.table.pod),Vector2(52,45))
+
+	for v in host.table.pops:
+		var p:=point(v)
+		var hit:=s[bays+1]/14 if p.distance_to(Vector2(s[bays+4],s[bays+5]))<2 else 0.
+		var radius:float=[15.,13.,17.][int(s[bays])]
+		prop("prop_bumper_lit" if hit>0 else "prop_bumper_idle",p,2*radius*Vector2(1.8,1.25)+Vector2(7,-6)*hit)
+	var ejector:=point(host.table.pod)
+	prop("prop_drop_pod",ejector,Vector2(43,35))
+	draw_arc(ejector,22,0,TAU,56,MINT,2,true)
+	draw_arc(ejector,25,-PI/2,PI/3,48,GOLD,2,true)
+	if lock_frame>=0:
+		var charge:=clampf((s[0]-lock_frame+1)/15,0,1)
+		soft(ejector,Vector2.ONE*(50+22*charge),Color(MINT,0.6))
+		draw_arc(ejector,27,-PI/2,-PI/2+TAU*charge,48,GOLD,3,true)
 	for key:String in ["lock","saucer","ramp"]:
 		var p:=point(host.table[key])
-		var active:=key=="lock" and s[7]>0
 		prop("prop_drop_pod",p,Vector2(31,23))
-		label(p.x-16,p.y-16,key.to_upper(),10,MINT if active else PAPER)
+		if key=="saucer":label(p.x-16,p.y-16,"SAUCER",10,PAPER)
 	var at:=point(host.table.swivel)
 	draw_set_transform(at,s[forge+3]+PI/2,Vector2.ONE)
 	draw_texture_rect(tex("prop_swivel_cannon"),Rect2(-30,-45,60,60),false)
@@ -211,64 +208,90 @@ func _draw()->void:
 		var lit:=int(host.cyber[12])&(1<<i)
 		label(p.x-9,p.y+4,"^",24,MINT if lit else BRASS)
 	draw_ice()
-	draw_triggers(s,c,bays)
-	draw_battle(s,bays,forge)
-	for i in int(s[11]):
+	draw_lock_beam()
+	draw_bindings()
+	draw_revive()
+	draw_balls()
+	for body in units:
+		if body.visible:soft(body.position+Vector2(0,2),Vector2(62,12),Color.BLACK)
+
+func forge_index(s:PackedFloat32Array)->int:
+	var rewards:=cabinet_offset(s)+14+3*int(s[11])
+	var embers:=rewards+1+3*int(s[rewards])
+	return embers+1+3*int(s[embers])+12*int(s[12])+6
+
+func draw_balls()->void:
+	var s:PackedFloat32Array=host.data
+	var r:RoundView=host.round_state
+	for i in r.balls:
 		var j:=17+9*i
 		var pos:=Vector2(s[j+1],s[j+2])
+		var micro:=r.ball(i,RoundView.Ball.MICRO)>0
+		var fade:=r.ball(i,RoundView.Ball.FADE)
+		var radius:=r.ball(i,RoundView.Ball.RADIUS)*1.8
+		var tint:Color=CORE_COLORS[host.ball_core(i)]
 		var tail:PackedVector2Array=tails[int(s[j])]
-		for k in range(1,tail.size()):draw_line(tail[k-1],tail[k],Color(MINT,0.08*k),1+k*0.4)
-		if int(s[j+7])==MAGNETIC_MODE:soft(point(host.table.pod),Vector2(78,50),MINT)
-		var hold:=s[c+16+3*i]
-		if hold>=0:draw_arc(point(host.table.saucer),15,-PI/2,-PI/2+TAU*hold,18,GOLD,1.2)
-		if int(s[j+7])==0:
-			soft(pos-Vector2(0,58),Vector2(21,125),MINT)
-			for k in 3:label(pos.x-5,pos.y-fmod(s[0]*0.7+k*32,96),"^",17,GOLD)
-		prop(CORES[host.ball_core(i)],pos,ball_size())
+		for k in range(1,tail.size()):
+			var strength:=k/4.0*fade
+			var trail_color:Color=MINT if micro else tint
+			draw_line(tail[k-1],tail[k],Color(trail_color,0.06*strength),4,true)
+			draw_line(tail[k-1],tail[k],Color(trail_color,0.23*strength),1.8,true)
+		if micro:
+			# Include the main ball's outline and ring in the displayed diameter.
+			radius+=2.0*0.72
+			var blink:=1.0-(1.0-fade)*0.32*(1.0+cos(TAU*fade*2.0))
+			draw_circle(pos,radius,Color(MINT,0.67*fade*blink),true,-1,true)
+			draw_arc(pos,radius,0,TAU,32,Color(Color.WHITE,0.54*fade),1,true)
+		else:
+			draw_circle(pos,radius,Color.WHITE,true,-1,true)
+			draw_arc(pos,radius,0,TAU,64,Color.BLACK,2.5,true)
+			draw_arc(pos,radius+2.0,0,TAU,64,tint,1.25,true)
 
-func draw_battle(s:PackedFloat32Array,bays:int,forge:int)->void:
-	var j:=bays+24
-	for i in int(s[12]):
-		var foot:=units[i].position
-		var h:float=registry.heights[int(s[j+2])]
-		soft(Vector2(foot.x,clampf(foot.y,935,957)),Vector2(h*0.7,14),Color.BLACK)
-		if s[j+6]>0:soft(foot-Vector2(0,80),Vector2(24,200),MINT if foot.x<480 else ORANGE)
-		if not int(s[j+5]) and s[j+4]<0.65:
-			var top:=foot-Vector2(12,h+3)
-			draw_line(top,top+Vector2(24,0),INK,2)
-			draw_line(top,top+Vector2(24*s[j+4],0),MINT if s[j+3]>0 else RED,2)
-		j+=9
-	for i in int(s[13]):
-		var t:=1-s[j+2]/12
-		var arc:=42 if int(s[j+3]) in [5,13,18] else 5
-		var from:=Vector2(s[j],898)
-		var to:=Vector2(s[j+1],898)
-		var p:=from.lerp(to,t)-Vector2(0,arc*sin(PI*t))
-		if int(s[j+3]) in [7,8]:draw_line(from,to,MINT,2)
-		else:stamp("prop_ball_chrome",p,Vector2(10,7))
-		j+=4
-	for i in int(s[14]):
-		var extent:=maxf(8,s[j+1]*(1-s[j+2]/24))
-		soft(Vector2(s[j],945),Vector2(extent*2,extent*0.55),GOLD)
-		j+=3
-	var events:=forge+5+6*int(s[12])
-	for i in int(s[events]):
-		j=events+1+5*i
-		var kind:=int(s[j])
-		var age:=s[j+4]
-		var target:=Vector2(s[j+3],946)
-		var origin:=Vector2(target.x,s[j+2])
-		var t:=clampf(age/18,0,1)
-		match kind:
-			0,8:
-				var landing:=clampf(age/30,0,1) if kind==8 else t
-				draw_line(origin,target,Color(ORANGE if target.x>480 else MINT,0.3),4)
-				stamp("prop_drop_pod",origin.lerp(target,landing*landing),Vector2(22,32))
-			1,2:
-				draw_line(origin,target,Color(MINT,0.55*(1-t)),(14 if kind==1 else 38)*(1-t)+1)
-				draw_line(origin,target,Color(PAPER,1-t),2)
-			6:label(302,412,"BANK CLEAR",15,GOLD)
-			7:soft(Vector2(s[j+1],936).lerp(target-Vector2(0,38),t),Vector2(70,58)*(1-t*0.8),MINT)
+func draw_lock_beam()->void:
+	var r:RoundView=host.round_state
+	var x:=r.target_x
+	draw_line(Vector2(x,103),Vector2(x,927),Color(GOLD,0.08),7)
+	draw_line(Vector2(x,103),Vector2(x,927),Color(GOLD,0.40),1.4,true)
+	draw_dashed_line(Vector2(x,103),Vector2(x,927),Color(GOLD,0.85),1.5,12,true)
+	for y in [105,650,925]:
+		draw_polyline(PackedVector2Array([Vector2(x-6,y-4),Vector2(x,y+2),Vector2(x+6,y-4)]),GOLD,1.8,true)
+	draw_arc(Vector2(x,927),8,0,TAU,32,GOLD,1.5,true)
+
+func draw_bindings()->void:
+	var r:RoundView=host.round_state
+	var anchors:=[point(host.table.drops[1])+Vector2(-3,33),point(host.table.swivel)+Vector2(-51,42),
+		point(host.table.pod)+Vector2(30,-24),point(host.table.pops[2])+Vector2(-73,23)]
+	var names:=["DROP BANK","RAMP / CANNON","BOOST EJECTOR","BUMPER NEST"]
+	for i in r.heroes:
+		var p:Vector2=anchors[i]
+		var charge:=int(r.hero(i,RoundView.Hero.CHARGE))
+		var tint:Color=RoundView.COLORS[i]
+		if charge>=5:tint=RED.lerp(GOLD,0.5+0.5*sin(host.data[0]*0.075))
+		box(p.x-11,p.y-17,115,38,Color(INK,0.95))
+		draw_circle(p,13,INK)
+		draw_arc(p,13,0,TAU,40,tint,2,true)
+		var icon:Texture2D=registry.textures[RoundView.HERO_KINDS[i]]
+		draw_texture_rect(icon,Rect2(p-Vector2(13,14),Vector2(26,27)),false)
+		label(p.x+18,p.y-4,RoundView.NAMES[i],11,tint)
+		label(p.x+18,p.y+7,"OVERCLOCK" if charge>=5 else names[i],10,PAPER)
+		for k in 5:box(p.x+18+k*15,p.y+12,12,4,tint if k<charge else Color("#50556A"))
+
+func draw_revive()->void:
+	var r:RoundView=host.round_state
+	if r.revive_hits==0:return
+	var p:=r.revive_pos
+	var green:=Color("#87FFB5")
+	soft(p,Vector2.ONE*64,green)
+	draw_circle(p,14,INK)
+	draw_arc(p,16,0,TAU,42,green,2,true)
+	box(p.x-8,p.y-2,16,4,Color.WHITE)
+	box(p.x-2,p.y-8,4,16,Color.WHITE)
+	box(p.x-54,p.y-42,108,17,INK)
+	label(p.x-49,p.y-29,"TRAUMA REVIVE",12,green)
+	var hits:=r.revive_hits
+	for i in r.balls:
+		if not r.ball(i,RoundView.Ball.MICRO) and host.ball_core(i)==3:hits=1
+	for i in hits:box(p.x-5*hits+i*10,p.y+20,8,4,green)
 
 func breach(kind:int)->void:
 	breach_frame[kind]=int(host.data[0])
@@ -281,20 +304,14 @@ func draw_fragments()->void:
 		if age>=0 and age<32:
 			var center:=point(host.table.crystal_left if kind==0 else host.table.ramp+Vector2(0,9))
 			draw_shards(center+Vector2(0,20),age,null,41,tex(ICE[kind]))
-	var events:=forge_offset(s)+5+6*int(s[12])
-	for i in int(s[events]):
-		var j:=events+1+5*i
-		if int(s[j])==3:
-			var pose:Array=death_frames[death_key(s,j)]
-			draw_shards(Vector2(s[j+3],pose[1]),s[j+4],pose[0],registry.heights[int(s[j+1])])
-		elif int(s[j])==5:
-			draw_shards(Vector2(s[j+1],s[j+2]),s[j+4],null,46)
+	for entry:Array in shattered.values():
+		draw_shards(entry[1],s[0]-int(entry[0]),entry[2],entry[3])
 
 # Seven triangles tile the frame exactly. UVs stay in the source strip as
 # each piece moves and spins about its own centroid.
 const BORDER:=[Vector2(0,0),Vector2(0.56,0),Vector2(1,0),Vector2(1,0.62),Vector2(1,1),Vector2(0,1),Vector2(0,0.53)]
 func draw_shards(foot:Vector2,age:float,cell:AtlasTexture,h:float,prop_texture:Texture2D=null)->void:
-	var texture:=cell.atlas if cell else (prop_texture if prop_texture else tex("prop_siege_crystal"))
+	var texture:=cell.atlas if cell else (prop_texture if prop_texture else tex(ICE[0]))
 	var region:=cell.region if cell else Rect2(Vector2.ZERO,texture.get_size())
 	var size:=h/0.86
 	var t:=age/60.
@@ -314,32 +331,3 @@ func draw_shards(foot:Vector2,age:float,cell:AtlasTexture,h:float,prop_texture:T
 			uv.append((region.position+p*region.size)/texture.get_size())
 		fragments.draw_polygon(vertices,PackedColorArray([Color(1,1,1,1-smoothstep(20,48,age))]),uv,texture)
 	fragments.draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-
-
-func draw_triggers(s:PackedFloat32Array,c:int,bays:int)->void:
-	for i in 2:
-		if not int(s[c+6])&(1<<i):prop("prop_drop_pod",Vector2([300,484][i],939),Vector2(25,19))
-	var split:=clampf(s[-2],4,716)
-	draw_line(Vector2(4,961),Vector2(split,961),Color(MINT,0.55),2)
-	draw_line(Vector2(split,961),Vector2(716,961),Color(RED,0.55),2)
-	if s[SURGE_TIME]>0:soft(Vector2(lerpf(24,696,1-s[SURGE_TIME]/60),927),Vector2(104,94),MINT)
-	if s[-4]>0:soft(Vector2(24+(36-s[-4])*18,912),Vector2(100,82),MINT)
-	var rewards:=c+14+3*int(s[11])
-	for i in int(s[rewards]):
-		var j:=rewards+1+i*3
-		var t:=s[j+1]/54
-		var pos:=Vector2(s[j],938).lerp(Vector2(650,38),t)-Vector2(0,38*sin(PI*t))
-		stamp("prop_ball_chrome",pos,Vector2(8,8),GOLD)
-	var embers:=rewards+1+3*int(s[rewards])
-	for i in int(s[embers]):
-		var j:=embers+1+i*3
-		soft(Vector2(s[j],lerpf(s[j+1],946,pow(s[j+2]/20,1.5))),Vector2(12,27),RED)
-	for i in range(1,4):
-		var j:=bays+6*i
-		if s[j+1]>0:soft(Vector2(s[j+4],s[j+5]),Vector2(40,38)*s[j+1]/14,GOLD)
-	var forge:=forge_offset(s)
-	for i in int(s[12]):
-		if s[forge+6+6*i]>=0:
-			var foot:=units[i].position
-			var h:float=registry.heights[int(s[bays+26+9*i])]
-			draw_arc(foot-Vector2(0,h*0.49),h*0.54,0,TAU,40,Color(RED,0.65),2)

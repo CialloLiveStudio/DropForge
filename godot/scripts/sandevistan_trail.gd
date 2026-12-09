@@ -1,51 +1,43 @@
 extends Node2D
 
-const COLORS := [Color("#39FF14"),Color("#00F0FF"),Color("#FCEE0A"),Color("#FF0055")]
-const LIFE := 0.22
-var ghosts:Array[Sprite2D]=[]
-var remaining:=PackedFloat32Array()
-var cursor:=0
-var last_emit:=-2
-var color_index:=0
+const COLORS := [Color("#65FF39"), Color("#00F0FF"), Color("#FCEE0A"), Color("#FF3070")]
+const LIFE := 0.30
+var ghosts: Array[Sprite2D] = []
+var remaining := PackedFloat32Array()
+var cursor := 0
 
-func _ready()->void:
-	var ink:=ShaderMaterial.new()
-	ink.shader=preload("res://shaders/afterimage.gdshader")
-	for i in 48:
-		var ghost:=Sprite2D.new()
-		ghost.material=ink
+func _ready() -> void:
+	var ink := ShaderMaterial.new()
+	ink.shader = preload("res://shaders/afterimage.gdshader")
+	for i in 16:
+		var ghost := Sprite2D.new()
+		ghost.material = ink
+		ghost.centered = false
 		ghost.hide()
 		add_child(ghost)
 		ghosts.append(ghost)
-		remaining.append(0)
+		remaining.append(0.0)
 
-func reset()->void:
-	last_emit=-2
-	cursor=0
-	color_index=0
+func reset() -> void:
+	cursor = 0
 	remaining.fill(0)
-	for ghost in ghosts:ghost.hide()
+	for ghost in ghosts: ghost.hide()
 
-func advance(delta:float)->void:
+func advance(delta: float) -> void:
 	for i in ghosts.size():
-		if remaining[i]<=0:continue
-		remaining[i]=maxf(0,remaining[i]-delta)
-		ghosts[i].modulate.a=smoothstep(0,LIFE,remaining[i])*0.84
-		if remaining[i]==0:ghosts[i].hide()
+		if remaining[i]<=0: continue
+		remaining[i] = maxf(0,remaining[i]-delta)
+		ghosts[i].modulate.a = 0.86*sqrt(remaining[i]/LIFE)
+		ghosts[i].visible = remaining[i]>0
 
-func sample(frame:int)->bool:
-	if frame-last_emit<2:return false
-	last_emit=frame
-	color_index=(color_index+1)%4
-	return true
-
-func emit(tex:Texture2D,center:Vector2,zoom:Vector2,angle:=0.0)->void:
-	var ghost:=ghosts[cursor]
-	ghost.texture=tex
-	ghost.position=center
-	ghost.scale=zoom
-	ghost.rotation=angle
-	ghost.modulate=COLORS[color_index]
-	remaining[cursor]=LIFE
+func emit_pose(body: AnimatedSprite2D, foot: Vector2) -> void:
+	var ghost := ghosts[cursor]
+	ghost.texture = body.sprite_frames.get_frame_texture(body.animation,body.frame)
+	ghost.offset = body.offset
+	ghost.position = foot
+	ghost.scale = body.scale
+	ghost.rotation = body.rotation
+	ghost.modulate = Color(COLORS[cursor%COLORS.size()],0.68)
+	remaining[cursor] = LIFE
 	ghost.show()
-	cursor=(cursor+1)%ghosts.size()
+	cursor = (cursor+1)%ghosts.size()

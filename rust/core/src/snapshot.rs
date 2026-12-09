@@ -7,7 +7,7 @@ impl Game {
             self.frame as f32,
             self.phase as usize as f32,
             self.wave as f32,
-            self.battle.camp_hp,
+            100.,
             self.battle.remaining as f32,
             self.battle.quota as f32,
             self.multiplier as f32,
@@ -17,8 +17,8 @@ impl Game {
             self.save as f32,
             self.balls.len() as f32,
             self.battle.units.len() as f32,
-            self.battle.shots.len() as f32,
-            self.battle.bursts.len() as f32,
+            0.,
+            0.,
             self.combo as f32,
             self.flashing as f32,
         ]);
@@ -58,40 +58,22 @@ impl Game {
             ]);
         }
         for u in &self.battle.units {
-            let progress = 1. - u.fall as f32 / 30.;
-            let lane = if u.tier > 0 {
-                11.
-            } else if matches!(
-                u.kind,
-                Kind::Hexer | Kind::Archer | Kind::Ranger | Kind::Mage | Kind::Bombardier
-            ) {
-                -11.
-            } else {
-                0.
-            };
-            let y = u.origin_y + (GROUND + lane - u.origin_y) * progress * progress;
+            let y = u.y;
             out.extend([
                 field_x(u.x),
                 y,
-                u.archetype() as u8 as f32,
+                if u.kind == Kind::ShieldDrone {
+                    Kind::ShoulderDrone
+                } else {
+                    u.kind
+                } as u8 as f32,
                 u.ally as u8 as f32,
-                u.hp / u.max_hp,
-                u.tier as f32,
-                u.fall as f32,
-                u.drop as u8 as f32,
+                u.hp.max(0.) / u.max_hp,
+                u.ally as u8 as f32,
+                0.,
+                0.,
                 u.stun as f32,
             ]);
-        }
-        for s in &self.battle.shots {
-            out.extend([
-                field_x(s.from),
-                field_x(s.to),
-                s.ticks as f32,
-                s.style as f32,
-            ]);
-        }
-        for b in &self.battle.bursts {
-            out.extend([field_x(b.x), b.radius * BRIDGE_SCALE, b.ticks as f32]);
         }
         // Cabinet section: fixed scalars, six queue slots, per-ball details, reward flights.
         out.extend([
@@ -126,52 +108,27 @@ impl Game {
         for &(p, age) in &self.embers {
             out.extend([screen_x(p.x), screen_y(p.y), age as f32]);
         }
+        // Preserve the v3 per-actor FX, ultimate and plunger record widths.
         for u in &self.battle.units {
-            out.extend([
-                u.frenzy as f32,
-                u.traits as f32,
-                u.origin_y,
-                u.hit_flash as f32,
-                u.slash as f32,
-            ]);
+            out.extend([0., 0., u.y, 0., 0.]);
         }
         for u in &self.battle.units {
             out.extend([
-                u.star as f32,
+                u.ally as u8 as f32,
                 u.ultimate as u8 as f32,
-                u.energy,
-                u.charge as f32,
-                field_x(u.aim),
-                if u.overcharged {
-                    -(u.ascension as f32)
-                } else {
-                    u.ascension as f32
-                },
-                u.frozen as f32,
+                0.,
+                0.,
+                field_x(u.x),
+                0.,
+                0.,
             ]);
         }
         out.extend([
             self.plunger_ball_ready as u8 as f32,
             self.new_ball_alert_timer as f32,
             self.ammo_reload_just_triggered as u8 as f32,
-            self.battle.zones.len() as f32,
+            0.,
         ]);
-        for z in &self.battle.zones {
-            out.extend([
-                z.kind as u8 as f32,
-                z.star as f32,
-                field_x(z.origin),
-                field_x(z.x),
-                z.radius * BRIDGE_SCALE,
-                z.left as f32,
-                z.duration as f32,
-                self.battle
-                    .units
-                    .iter()
-                    .position(|u| u.id == z.owner)
-                    .map_or(-1., |i| i as f32),
-            ]);
-        }
         out.push(self.metrics.multiballs as f32);
         out.push(self.kicker_flash as f32);
         // Open card, per-unit attack phase / crystal socket, followed by five-float effect records.
@@ -180,43 +137,12 @@ impl Game {
         out.extend([
             card.map_or(self.modules.0[0].class(), |b| b.class) as u8 as f32,
             card.map_or(0, |b| b.pips) as f32,
-            if self.wave == 1 {
-                self.battle.crystal_mask() as f32
-            } else {
-                0.
-            },
+            0.,
             swivel_angle(pivot.map_or((self.frame.wrapping_mul(4)) as u16, |b| b.swivel_clock)),
             pivot.is_some() as u8 as f32,
         ]);
         for u in &self.battle.units {
-            let (state, phase) = if u.hit_flash > 0 {
-                (4, f32::from(u.hit_flash) / 5.)
-            } else if u.charge > 0 {
-                (5, 1. - f32::from(u.charge) / 22.)
-            } else if u.slash > 0 {
-                (3, 1. - f32::from(u.slash) / 12.)
-            } else if !u.moving && (1..=10).contains(&u.cooldown) {
-                (2, 1. - f32::from(u.cooldown) / 10.)
-            } else if u.moving {
-                (1, ((self.frame + u.id) % 32) as f32 / 32.)
-            } else {
-                (0, ((self.frame + u.id) % 120) as f32 / 120.)
-            };
-            out.extend([
-                u.cooldown as f32,
-                u.crystal.map_or(-1., |slot| slot as f32),
-                state as f32,
-                phase.clamp(0., 1.),
-                if matches!(
-                    u.archetype(),
-                    Archetype::Shield | Archetype::TowerKnight | Archetype::ArmoredGuard
-                ) {
-                    u.hit_flash as f32
-                } else {
-                    0.
-                },
-                u.veteran_rank as f32,
-            ]);
+            out.extend([0., -1., f32::from(u.anim), 0., 0., 0.]);
         }
         out.push(self.effects.len() as f32);
         for fx in &self.effects {
@@ -239,15 +165,13 @@ impl Game {
             self.surge_age_left as f32,
         ]);
         // HUD tail: manual_drop_ready, banner, fuses, shock, danger, clash, lanes.
-        // Magnetic balls carry Mode::Magnetic in their normal packed mode slot.
-        // A falling unit's DropKind and origin_y describe its entire streak.
         out.extend([
-            self.manual_candidate().is_some() as u8 as f32,
-            self.battle.banner as f32,
-            self.battle.fuses as f32,
-            self.battle.shock as f32,
-            self.battle.danger as u8 as f32,
-            field_x(self.battle.clash()),
+            0.,
+            0.,
+            0.,
+            0.,
+            0.,
+            self.round.target_x,
             self.lanes
                 .iter()
                 .enumerate()
@@ -306,14 +230,9 @@ impl Game {
                 i32::from(b.streak),
             ]);
         }
-        out.push((self.battle.units.len() + self.battle.arrivals.len()) as i32);
-        for u in self.battle.units.iter().chain(&self.battle.arrivals) {
-            out.extend([
-                u.id as i32,
-                i32::from(u.armor_break),
-                i32::from(u.heavy_landing),
-                i32::from(u.critical_arrival),
-            ]);
+        out.push(self.battle.units.len() as i32);
+        for u in &self.battle.units {
+            out.extend([u.id as i32, i32::from(u.armor_break), 0, 0]);
         }
         let m = &self.metrics;
         out.extend([m.cores, m.daemons, m.overclocks, m.ice_cleared, m.stacks].map(|v| v as i32));
@@ -346,5 +265,84 @@ impl Game {
                 a.kind as u8 as f32,
             ]);
         }
+    }
+}
+
+impl Game {
+    /// Header: phase, load fraction, bridge scale, resolution seconds, shield, column,
+    /// cabinet X, revive hits left, revive X/Y, hero count, enemy count, ball count.
+    /// Heroes in slot order: hp,max_hp,charge,downed,x,y,anim,tier,lane.
+    /// Enemies: id,kind,hp,max_hp,x,y,lane,intent kind,damage,column,interruptible,stun,vulnerable,armor break.
+    /// Balls: id,is_micro,fade opacity,radius (physics units). Finally the afterimage
+    /// count and that many cabinet-space (x,y) pairs, then the Overclock impact flag.
+    pub fn pack_round(&self, out: &mut Vec<f32>) {
+        out.clear();
+        let r = &self.round;
+        out.extend([
+            r.phase as u8 as f32,
+            r.spine_load(),
+            r.time_scale(),
+            f32::from(r.resolution_frame) / 60.,
+            r.team_shield,
+            r.target_col as f32,
+            r.target_x,
+            f32::from(r.trauma_hits),
+            screen_x(TRAUMA.x),
+            screen_y(TRAUMA.y),
+            4.,
+            (self.battle.units.len() - 4) as f32,
+            self.balls.len() as f32,
+        ]);
+        for (i, h) in self.battle.units[..4].iter().enumerate() {
+            out.extend([
+                h.hp,
+                h.max_hp,
+                f32::from(r.charges[i]),
+                (h.hp <= 0.) as u8 as f32,
+                field_x(h.x),
+                h.y,
+                f32::from(h.anim),
+                f32::from(r.tier(i)),
+                f32::from(h.lane),
+            ]);
+        }
+        for e in &self.battle.units[4..] {
+            out.extend([
+                e.id as f32,
+                e.kind as u8 as f32,
+                e.hp.max(0.),
+                e.max_hp,
+                field_x(e.x),
+                e.y,
+                f32::from(e.lane),
+                e.intent_kind as u8 as f32,
+                self.intent_damage(e),
+                e.intent_col as f32,
+                e.intent_interruptible as u8 as f32,
+                f32::from(e.stun),
+                e.vulnerable as u8 as f32,
+                f32::from(e.armor_break),
+            ]);
+        }
+        for b in &self.balls {
+            out.extend([
+                b.id as f32,
+                b.support as u8 as f32,
+                b.micro_fade(),
+                b.radius(),
+            ]);
+        }
+        out.push(r.afterimage_count as f32);
+        for p in &r.afterimages[..r.afterimage_count] {
+            out.extend([p.x, p.y]);
+        }
+        out.push(
+            (r.resolution_frame == 72
+                && r.tier(1) == 3
+                && self
+                    .effects
+                    .iter()
+                    .any(|fx| fx.kind == Impact::Ultimate && fx.age == 0)) as u8 as f32,
+        );
     }
 }

@@ -47,6 +47,7 @@ impl Game {
     }
 
     pub(super) fn toy_hit(&mut self, i: usize, at: Vec2) {
+        self.round.impact(screen_x(at.x));
         let voltage = self.has(Daemon::HighVoltageCombo);
         let b = &mut self.balls[i];
         self.combo += u32::from(b.core.hit_credit());
@@ -63,13 +64,8 @@ impl Game {
             b.streak += 1;
             if b.streak == 5 {
                 b.streak = 0;
-                for hero in self
-                    .battle
-                    .units
-                    .iter_mut()
-                    .filter(|u| u.ally && u.star > 0 && u.hp > 0.)
-                {
-                    hero.energy = (hero.energy + 35.).min(100.);
+                for charge in &mut self.round.charges {
+                    *charge = charge.saturating_add(1);
                 }
             }
         }
@@ -133,7 +129,7 @@ impl Game {
             && self
                 .balls
                 .iter()
-                .filter(|b| !matches!(b.mode, Mode::Ready | Mode::Deployed))
+                .filter(|b| b.mode != Mode::Ready)
                 .nth(1)
                 .is_some()
     }
@@ -166,13 +162,16 @@ impl Game {
             .fold(0, |mask, node| mask | node.kind.bit())
     }
 
-    pub(super) fn tick_cyberware(&mut self) {
+    pub(super) fn tick_effect_timers(&mut self) {
         self.burnout_frames = self.burnout_frames.saturating_sub(1);
         self.frenzy_frames = self.frenzy_frames.saturating_sub(1);
         self.arcs.retain_mut(|arc| {
             arc.age += 1;
             arc.age < 12
         });
+        self.refresh_stack();
+    }
+    pub(super) fn tick_cyberware(&mut self) {
         for slot in &mut self.ice {
             let Some(node) = slot else { continue };
             if node.frames_left == 0 {
@@ -181,11 +180,12 @@ impl Game {
             node.frames_left -= 1;
             if node.frames_left == 0 {
                 if node.kind == IceKind::LogicBomb {
-                    self.battle.detonate_logic_bomb();
+                    self.round.bombs = self.round.bombs.saturating_add(1);
                 }
                 *slot = None;
             }
         }
+        self.battle.elapsed += 1;
         if self.wave >= 2 && self.battle.elapsed.is_multiple_of(420) {
             let i = (self.wave - 2 + self.battle.elapsed as usize / 420) % 3;
             self.ice[i].get_or_insert_with(|| IceNode::new(IceKind::ALL[i]));
@@ -206,7 +206,7 @@ impl Game {
         let broken = node.hp == 0;
         let at = kind.center();
         self.toy_hit(i, at);
-        self.charge(i, if kind == IceKind::RampIceLock { 1 } else { 0 }, true);
+
         if !broken {
             return;
         }
@@ -223,32 +223,13 @@ impl Game {
         self.metrics.ice_cleared += 1;
         self.frenzy_frames = self.frenzy_frames.max(720);
         self.refresh_stack();
-        // A breach also disrupts the siege unit sharing the quickhack's socket.
-        let slot = match kind {
-            IceKind::LogicBomb => 0,
-            IceKind::EmGravityWell => 1,
-            IceKind::RampIceLock => self.battle.crystal_mask().trailing_zeros() as usize,
-        };
-        if let Some(x) = self.battle.shatter(slot) {
-            self.metrics.crystals += 1;
-            self.effect(Impact::Shatter, at, x);
-        }
-        if kind == IceKind::LogicBomb {
-            let x = deployment_x(at.x);
-            for enemy in self
-                .battle
-                .units
-                .iter_mut()
-                .filter(|u| !u.ally && (u.x - x).abs() <= 120.)
-            {
-                enemy.armor_break = 240;
-            }
-            self.battle.blast(x, 120., 110., 0);
+        if let Some(target) = self.enemy_target(screen_x(at.x)) {
+            self.battle.units[target].armor_break = 1;
         }
         self.strike(Impact::Heavy, at);
         self.shatter_split();
         if self.has(Daemon::IceFeedback) {
-            self.battle.camp_hp = (self.battle.camp_hp + 6.).min(100.);
+            self.round.team_shield += 6.;
             for dx in [-42., 0., 42.] {
                 self.strike(Impact::Pulse, at + vec2(dx, 0.));
             }

@@ -2,8 +2,8 @@ extends RefCounted
 
 const ROOT := "res://assets/art_v30/"
 # Indexed by Rust Archetype. Both ranged enemy classes share the bow artwork.
-const IDS := ["unit_shield","unit_lancer","unit_striker","unit_archer","unit_frost_mage","unit_mortar","unit_cleric","unit_storm","hero_sniper","hero_berserker","hero_demolisher","hero_frost","hero_paladin","hero_alchemist","enemy_grunt","enemy_heavy","enemy_archer","enemy_hound","enemy_boss","enemy_archer"]
-const heights := [78.,75.,74.,74.,81.,74.,75.,81.,122.,115.,126.,126.,126.,118.,74.,88.,74.,78.,186.,83.]
+const IDS := ["unit_shield","unit_lancer","unit_striker","unit_archer","unit_frost_mage","unit_mortar","unit_cleric","unit_storm","hero_sniper","hero_berserker","hero_demolisher","hero_frost","hero_paladin","hero_alchemist","enemy_grunt","enemy_heavy","enemy_archer","enemy_hound","enemy_boss","enemy_archer","enemy_archer"]
+const heights := [78.,75.,74.,74.,81.,74.,75.,81.,92.,89.,92.,91.,93.,90.,65.,72.,76.,72.,195.,76.,74.]
 var frames:Array[SpriteFrames]=[]
 var textures:Array[Texture2D]=[]
 

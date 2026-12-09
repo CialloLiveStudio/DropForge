@@ -38,7 +38,7 @@ def main():
     if missing:
         print("Missing glyphs:", " ".join(f"{chr(n)} U+{n:04X}" for n in sorted(missing)))
         return 1
-    print(f"Verified {len(points)} UI codepoints in {DEST.name}")
+    print(f"Verified {len(points)} UI codepoints in {DEST.name}, 0 missing glyphs")
     return 0
 
 

@@ -15,7 +15,7 @@ pub struct Pilot {
     casual_power: f32,
     reaction_frames: u8,
     next_tactical: u32,
-    pending_tactic: (bool, bool),
+    pending_tactic: bool,
     delay: [u8; 2],
     hold: [u8; 2],
 }
@@ -28,22 +28,20 @@ impl Pilot {
             casual_power: 0.85,
             reaction_frames: 0,
             next_tactical: 0,
-            pending_tactic: (false, false),
+            pending_tactic: false,
             delay: [0; 2],
             hold: [0; 2],
         }
     }
     pub fn pick(&self, g: &Game) -> usize {
-        use Module::*;
-        let priority: &[Module] = match self.strategy {
-            Strategy::CasualHuman => &[Furnace, Ward, Frost, Mortar, Prism],
-            Strategy::Skilled => &[Ward, Mortar, Furnace, Frost, Prism],
-            _ => &[],
-        };
-        priority
-            .iter()
-            .find_map(|m| g.offers.iter().position(|offer| offer == m))
-            .unwrap_or(0)
+        if matches!(self.strategy, Strategy::Skilled | Strategy::CasualHuman) {
+            g.rewards
+                .iter()
+                .position(|r| matches!(r, Reward::Equip(_)))
+                .unwrap_or(0)
+        } else {
+            0
+        }
     }
     pub fn input(&mut self, g: &Game) -> Input {
         let aim = if self.strategy == Strategy::Skilled {
@@ -59,6 +57,16 @@ impl Pilot {
             0.85
         };
         self.input.plunge = g.balls.iter().any(|b| b.mode == Mode::Ready) && g.power < aim;
+        // Bank a charged attack by releasing the flippers once the squad is ready.
+        if matches!(self.strategy, Strategy::CasualHuman | Strategy::Skilled)
+            && (g.round.charges.iter().map(|&c| u32::from(c)).sum::<u32>() >= 12
+                || g.battle.units[4..].iter().all(|u| u.hp <= 0.))
+        {
+            self.input.left = false;
+            self.input.right = false;
+            self.input.nudge = false;
+            return self.input;
+        }
         match self.strategy {
             Strategy::NoFlipper => {}
             Strategy::BlindSpam => {
@@ -82,11 +90,6 @@ impl Pilot {
             }
             Strategy::Skilled => {
                 let previous = self.input;
-                self.input.manual_drop = !previous.manual_drop
-                    && g.manual_candidate().is_some_and(|i| {
-                        let b = &g.balls[i];
-                        b.pips == 5 || b.p.y > 400. || g.battle.danger
-                    });
                 self.input.nudge = false;
                 for b in g.balls.iter().filter(|b| b.mode == Mode::Free) {
                     for (i, p) in PIVOTS.iter().enumerate() {
@@ -131,6 +134,13 @@ impl Pilot {
                 }
             }
         }
+        if matches!(self.strategy, Strategy::Skilled | Strategy::CasualHuman)
+            && g.balls
+                .iter()
+                .any(|b| b.mode == Mode::Swivel && b.timer >= 24)
+        {
+            self.input.plunge = true;
+        }
         self.input
     }
 
@@ -142,23 +152,14 @@ impl Pilot {
         self.input.nudge = false;
         self.input.manual_drop = false;
         if g.frame >= self.next_tactical {
-            (self.input.nudge, self.input.manual_drop) = self.pending_tactic;
+            self.input.nudge = self.pending_tactic;
             let nudge = g.nudge == 0
                 && g.balls.iter().any(|b| {
                     b.mode == Mode::Free
                         && (b.vel.len() < 80. && b.p.y > 300.
                             || b.p.y > 425. && (174. ..205.).contains(&b.p.x))
                 });
-            let drop = g.manual_candidate().is_some_and(|i| {
-                let b = &g.balls[i];
-                let x = deployment_x(b.p.x);
-                let danger = g.battle.danger && (x - g.battle.frontline()).abs() < 100.;
-                danger
-                    || b.pips == 5 && (x - g.battle.frontline()).abs() < 135.
-                    || b.field_ticks > 240 * 12
-                        && (b.p.y > 370. || (x - g.battle.frontline()).abs() < 72.)
-            });
-            self.pending_tactic = (nudge, drop);
+            self.pending_tactic = nudge;
             self.next_tactical = g.frame + 11 + self.rng.below(4);
         }
         for (side, pivot) in PIVOTS.iter().enumerate() {
@@ -244,22 +245,8 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                             swung = true;
                             0.
                         }
-                        Hit::Ramp => {
-                            if g.metrics.ramps < 2
-                                || g.battle.units.iter().all(|u| u.kind != Kind::Knight)
-                            {
-                                34.
-                            } else {
-                                12.
-                            }
-                        }
-                        Hit::Orbit => {
-                            if g.battle.units.iter().all(|u| u.kind != Kind::Ranger) {
-                                22.
-                            } else {
-                                14.
-                            }
-                        }
+                        Hit::Ramp => 34.,
+                        Hit::Orbit => 22.,
                         Hit::Drop(_) => {
                             if g.lock_lit {
                                 5.
@@ -271,7 +258,7 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                         Hit::Spinner(_) => 50.,
                         Hit::Ice(_) => 85.,
                         Hit::Chevron(i) if g.lit_lanes() & (1 << i) != 0 => 45.,
-                        Hit::Meteor => 160.,
+                        Hit::Boost => 160.,
                         Hit::Lock => 90.,
                         Hit::Pop(_) => 3.,
                         _ => 0.,
