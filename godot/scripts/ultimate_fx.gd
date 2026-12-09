@@ -1,159 +1,199 @@
 extends "res://scripts/forge_art.gd"
 
-const E = RoundView.Enemy
-const H = RoundView.Hero
-const FIELD = preload("res://shaders/vfx_field.gdshader")
-const SLASH = preload("res://shaders/vfx_slash.gdshader")
-var ults: Array[ColorRect] = []
+const CUE_AUDIO:=["Plunge","Clack","Pop","Ramp","Orbit","Drain","Drop","Clack","Defuse","Quickhack","Surge","Quickhack","Charge","Barrage","Cannon","Pulse","IceGlitch","Sandy","BallReady","Alarm","Shock","Cannon","Skill"]
+const SKILL_CUES:=[Q.BARRIER,Q.MONOWIRE,Q.CROSSHAIR,Q.SLASH]
+const PORTRAITS:=["hero_paladin_attack","hero_alchemist_attack","hero_demolisher_attack","hero_berserker_attack"]
+const MOVES:=["AEGIS BARRIER","MONOWIRE","HE BARRAGE","IAIDO SLASH"]
+var flashes:Dictionary={}
+var hits:Array[Dictionary]=[]
+var effects:Array[Dictionary]=[]
+var skill_lights:=PackedFloat32Array([0,0,0,0])
+var banner:=-1
+var banner_left:=0.0
+var impact_frames:=0
+var cooldown:=0.0
+var shake:=Vector2.ZERO
+var last_event:=-1
+var was_dash:=false
 
-func _ready() -> void:
-	for slot in 4:
-		var node := ColorRect.new()
-		var mat := ShaderMaterial.new()
-		mat.shader = SLASH if slot==1 else FIELD
-		if slot==1:
-			mat.set_shader_parameter("grain",preload("res://assets/vfx/noise_perlin.png"))
-			mat.set_shader_parameter("arc_mask",preload("res://assets/vfx/vfx_slash_arc.png"))
-		else:
-			mat.set_shader_parameter("kind",[4,1,3,2][slot])
-			mat.set_shader_parameter("cells",preload("res://assets/vfx/noise_voronoi.png"))
-			mat.set_shader_parameter("ring_mask",preload("res://assets/vfx/vfx_ring_mask.png"))
-		node.material=mat
-		node.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		node.hide()
-		add_child(node)
-		ults.append(node)
+func reset()->void:
+	flashes.clear()
+	hits.clear()
+	effects.clear()
+	skill_lights.fill(0)
+	banner_left=0
+	last_event=-1
+	was_dash=false
+	impact_frames=0
+	cooldown=0
+	shake=Vector2.ZERO
+	host.play.position=Vector2.ZERO
+	host.cabinet.position=Vector2.ZERO
 
-func sync() -> void:
-	var r:RoundView=host.round_state
-	for slot in r.heroes:
-		var node:=ults[slot]
-		var start:int=[1,72,24,49][slot]
-		var duration:float=[36.0,40.0,28.0,38.0][slot]
-		var age:=(r.beat-start)/duration
-		node.visible=r.resolving and r.hero(slot,H.TIER)>=3 and r.hero(slot,H.DOWN)==0 and age>=0 and age<1
-		if not node.visible:continue
-		var at:=Vector2(r.target_x,868)
-		match slot:
-			0:
-				at=host.play.units[0].position-Vector2(0,42)
-				node.size=Vector2(220,118)
-			1:
-				at=host.play.units[1].position-Vector2(0,51)
-				node.size=Vector2(155,70)
-			2:node.size=Vector2(128,72)
-			3:node.size=Vector2(170,66)
-		node.position=at-node.size/2
-		node.material.set_shader_parameter("age",age)
-		node.material.set_shader_parameter("phase",host.bridge_time)
+func impact()->void:
+	if cooldown<=0:
+		impact_frames=2
+		cooldown=1.2
+
+func sync(before:PackedFloat32Array)->void:
+	var rows:PackedFloat32Array=host.events
+	var newest:=last_event
+	var wireless_frames:Dictionary={}
+	for i in range(0,rows.size(),V.STRIDE):
+		if int(rows[i])==Q.MONOWIRE:wireless_frames[int(rows[i+V.FRAME])]=true
+	for j in range(0,rows.size(),V.STRIDE):
+		var frame:=int(rows[j+V.FRAME])
+		if frame<=last_event:continue
+		newest=maxi(frame,newest)
+		var cue:=int(rows[j])
+		var p:=vec(rows,j+V.X)
+		var end:=vec(rows,j+V.TO_X)
+		host.audio.play_cue(CUE_AUDIO[cue],1.0,p)
+		if cue==Q.SHIELD_BREAK or (cue==Q.INTERRUPT and not wireless_frames.has(frame) and (was_dash or host.state[R.DASH]>0)):
+			impact()
+		var id:=SKILL_CUES.find(cue)
+		if id>=0:
+			skill_lights[id]=.65
+			banner=id
+			banner_left=.65
+		if cue in [Q.BARRIER,Q.MONOWIRE,Q.BARRAGE,Q.SLASH,Q.CHAIN,Q.SHATTER,Q.DOMINO,Q.BACKSTAB,Q.SHIELD_BREAK,Q.INTERRUPT,Q.POP]:
+			if cue in [Q.BACKSTAB,Q.SHIELD_BREAK,Q.INTERRUPT]:
+				for k in range(effects.size()-1,-1,-1):
+					if effects[k].kind==cue and p.distance_squared_to(effects[k].p)<900:
+						effects.remove_at(k)
+						break
+			effects.append({"kind":cue,"p":p,"end":end,"left":rows[j+V.LIFE]})
+	last_event=newest
+	was_dash=host.state[R.DASH]>0
+	var e:PackedFloat32Array=host.enemies
+	if e.size()==before.size():
+		for j in range(0,e.size(),E.STRIDE):
+			var damage:=before[j+E.HP]-e[j+E.HP]
+			if damage<=0:continue
+			var pos:=vec(e,j+E.X)
+			var part:=e[j+E.KIND]>=4 and e[j+E.HP]<=0
+			var amount:=ceili(damage)
+			for k in range(hits.size()-1,-1,-1):
+				if hits[k].slot==j:
+					amount+=int(hits[k].damage)
+					hits.remove_at(k)
+					break
+			hits.append({"slot":j,"p":pos,"damage":amount,"part":part,"kind":int(e[j+E.KIND]),"left":.54})
+			flashes[j]=.09
+			shake=(pos-vec(host.balls,B.X)).normalized()*3.2
+			var on_ball:=false
+			for i in range(0,host.balls.size(),B.STRIDE):
+				var reach:=e[j+E.RADIUS]+float(host.balls[i+B.RADIUS])+8
+				if pos.distance_to(vec(host.balls,i+B.X))<=reach:
+					on_ball=true
+					break
+			if on_ball:
+				host.audio.play_cue("Clack",.78,pos)
+			if host.state[R.HITSTOP]<=0:host.freeze=maxf(host.freeze,.035)
+			if part:impact()
 	queue_redraw()
 
-func _draw() -> void:
-	var r:RoundView=host.round_state
-	if r.resolving:
-		box(0,68,720,592,Color("#070A16",0.45))
-		draw_volley(r)
-	for i in r.enemies:
-		if r.enemy(i,E.HP)<=0:continue
-		draw_intent(r,i)
-	for i in r.heroes:draw_hero_status(r,i)
+func advance(dt:float)->void:
+	for list:Array in [hits,effects]:
+		for i in range(list.size()-1,-1,-1):
+			list[i].left-=dt
+			if list[i].left<=0:list.remove_at(i)
+	for k in flashes.keys():
+		flashes[k]-=dt
+		if flashes[k]<=0:flashes.erase(k)
+	for i in 4:skill_lights[i]=maxf(0,skill_lights[i]-dt)
+	banner_left=maxf(0,banner_left-dt)
+	cooldown=maxf(0,cooldown-dt)
+	impact_frames=maxi(0,impact_frames-1)
+	shake=shake.move_toward(Vector2.ZERO,dt*46)
+	host.play.position=shake
+	host.cabinet.position=shake
+	queue_redraw()
 
-func draw_hero_status(r:RoundView,i:int)->void:
-	var foot:Vector2=host.play.units[i].position
-	var hp:=r.hero(i,H.HP)
-	var maximum:=r.hero(i,H.MAX_HP)
-	var tint:Color=RoundView.COLORS[i]
-	var x:=clampf(foot.x-45,1,629)
-	box(x,foot.y+1,90,18,INK)
-	box(x+3,foot.y+14,84,3,Color("#44495E"))
-	box(x+3,foot.y+14,84*hp/maximum,3,tint)
-	label(x+3,foot.y+11,"DOWNED" if hp<=0 else RoundView.NAMES[i],9,RED if hp<=0 else PAPER)
-	draw_string(FONT,Vector2(x+68,foot.y+11),str(ceili(hp)),HORIZONTAL_ALIGNMENT_RIGHT,19,9,tint)
+func shards(p:Vector2,t:float,large:bool)->void:
+	for i in (14 if large else 6):
+		var d:=Vector2.from_angle(i*2.4)
+		var at:=p+d*(10+t*(180 if large else 89))+Vector2.DOWN*t*t*85
+		var size:=(9.0 if large else 3.5)*(1-t)
+		draw_colored_polygon(PackedVector2Array([at,at-d*size+d.orthogonal()*size*.33,at-d*size*1.7]),Color(GOLD if i%2 else PAPER,1-t))
 
-func draw_intent(r:RoundView,i:int)->void:
-	var body:AnimatedSprite2D=host.play.units[r.heroes+i]
-	var kind:=int(r.enemy(i,E.KIND))
-	var action:=int(r.enemy(i,E.INTENT))
-	var stunned:=r.enemy(i,E.STUN)>0
-	var column:=int(r.enemy(i,E.COLUMN))
-	var tint:=MINT if stunned else Color("#FF627F")
-	var foot:=body.position
-	var height:float=host.play.registry.textures[kind].get_height()*body.scale.y*0.86
-	var icon:=foot-Vector2(0,height+17)
-	# The boss silhouette fills its lane; hang its intent beside the shoulder.
-	if kind==18:icon=foot+Vector2(100,-155)
-	icon.y=clampf(icon.y,714,852)
-	icon.x=clampf(icon.x,52,664)
-	var end:=Vector2(120+240*column,936)
-	var from:=foot+Vector2(0,2)
-	if not stunned:
-		draw_line(from,end,Color(INK,0.69),3,true)
-		draw_dashed_line(from,end,Color(tint,0.95),1.8,7,true)
-		draw_polyline(PackedVector2Array([end-Vector2(6,4),end,end+Vector2(6,-4)]),tint,2,true)
-	var w:=110 if r.enemy(i,E.INTERRUPTIBLE)>0 else 78
-	var left:=icon.x-w/2.0
-	box(left,icon.y-18,w,26,Color(INK,0.96))
-	box(left,icon.y-18,3,26,tint)
-	var glyph:=Vector2(left+16,icon.y-5)
-	if action==2:
-		draw_colored_polygon(PackedVector2Array([glyph+Vector2(0,-8),glyph+Vector2(8,6),glyph+Vector2(-8,6)]),tint)
-		line(glyph.x,glyph.y-3,glyph.x,glyph.y+1,INK,2)
-		draw_circle(glyph+Vector2(0,4),1,INK)
-	elif action==1:
-		draw_arc(glyph,6,0,TAU,24,tint,1.6,true)
-		draw_circle(glyph,2,tint)
-	else:
-		line(glyph.x-5,glyph.y+5,glyph.x+6,glyph.y-6,tint,2.5)
-		line(glyph.x-5,glyph.y-1,glyph.x+1,glyph.y+5,tint,2)
-	label(left+29,icon.y-3,"HACKED" if stunned else ("ULT / BREAK" if action==2 else ["MELEE","RANGED"][action]),10,tint)
-	label(left+29,icon.y+6,"%d  /  %s"%[ceili(r.enemy(i,E.DAMAGE)),RoundView.COLUMNS[column]],9,PAPER)
-	if kind==20:
-		draw_arc(foot-Vector2(0,18),34,0,TAU,40,Color(MINT,0.65),1.6,true)
-	if kind>=18:
-		var title:String={18:"ADAM",19:"SHOULDER",20:"SHIELD"}[kind]
-		box(left,icon.y-31,w,13,INK)
-		label(left+6,icon.y-21,title if kind==18 else title+" DRONE",10,GOLD)
-	box(left,icon.y+8,w,2,Color("#5D3348"))
-	box(left,icon.y+8,w*r.enemy(i,E.HP)/r.enemy(i,E.MAX_HP),2,tint)
+func draw_fragments(texture:Texture2D,p:Vector2,t:float)->void:
+	var corners:=[Vector2.ZERO,Vector2(.5,0),Vector2.RIGHT,Vector2(1,.5),Vector2.ONE,Vector2(.5,1),Vector2.DOWN,Vector2(0,.5)]
+	var middle:=Vector2(.5,.5)
+	for i in corners.size():
+		var uv:=PackedVector2Array([corners[i],corners[(i+1)%corners.size()],middle])
+		var direction:=(uv[0]+uv[1]-middle*2).normalized()
+		var vertices:=PackedVector2Array()
+		for pt in uv:
+			vertices.append(p+((pt-middle)*42).rotated(t*(3 if i%2 else -3))+direction*t*150+Vector2.DOWN*t*t*128)
+		draw_polygon(vertices,PackedColorArray([Color(1,1,1,1-t)]),uv,texture)
 
-func draw_volley(r:RoundView)->void:
-	var t:=r.beat
-	if r.shield>0 and r.hero(0,H.DOWN)==0:
-		var foot:Vector2=host.play.units[0].position
-		var strength:=0.48*(1.0-smoothstep(12,100,t))+0.14
-		draw_arc(foot-Vector2(0,38),59,-PI,0.1,48,Color(MINT,strength),2.5,true)
-	if r.shield>0 and (t<46 or (t>=136 and t<188)):
-		for i in r.heroes:
-			if r.hero(i,H.DOWN)>0:continue
-			var center:Vector2=host.play.units[i].position-Vector2(0,38)
-			draw_arc(center,43,-2.8,-0.2,28,Color(MINT,0.52),2,true)
-	if t>=24 and t<98 and r.hero(2,H.DOWN)==0:
-		var hand:Vector2=host.play.units[2].position+Vector2(-12,-45)
-		for i in r.enemies:
-			if r.enemy(i,E.HP)<=0:continue
-			var hacked:=r.enemy(i,E.STUN)>0
-			if not hacked and t>45:continue
-			var mark:Vector2=host.play.units[r.heroes+i].position-Vector2(0,32)
-			var elbow:=hand.lerp(mark,0.45)-Vector2(0,22)
-			var wire:=PackedVector2Array([hand,elbow,mark])
-			draw_polyline(wire,Color(MINT,0.16),5,true)
-			draw_polyline(wire,Color(MINT,0.85),1.4,true)
-			if hacked:
-				draw_arc(mark,13+2*sin(t*0.18),0,TAU,28,MINT,1.5,true)
-				if t<32:draw_arc(mark,8+(t-24)*3,0,TAU,32,Color.WHITE,2,true)
-	if t>=49 and t<94 and r.hero(3,H.DOWN)==0:
-		var col_x:=clampf(r.target_x,240*r.column+28,240*r.column+212)
-		for n in 5:
-			var progress:=clampf((t-49-n*4)/34.0,0,1)
-			if progress<=0 or progress>=1:continue
-			var p:=Vector2(col_x+(n-2)*15,lerpf(710,886,progress))
-			draw_line(p-Vector2(0,36),p,Color(ORANGE,0.5),5,true)
-			draw_line(p-Vector2(0,25),p,GOLD,2,true)
-			draw_colored_polygon(PackedVector2Array([p+Vector2(-5,-13),p+Vector2(0,-10),p+Vector2(5,-13),p+Vector2(3,3),p+Vector2(0,8),p+Vector2(-3,3)]),ORANGE)
-			draw_line(p-Vector2(0,8),p+Vector2(0,4),PAPER,2,true)
-	if t>=76 and t<=111 and r.hero(1,H.DOWN)==0:
-		var p:Vector2=host.play.units[1].position-Vector2(0,49)
-		var cut:=posmod(t-78,12)/12.0
-		for n in 3:
-			var at:=p+Vector2(10*n-7,6*n)
-			draw_arc(at,29+cut*17,-1.4+cut+n*0.14,0.65+cut,24,Color(PAPER,0.8-n*0.18),2,true)
+func _draw()->void:
+	if host.state.is_empty():return
+	for h in hits:
+		var t:=.54-float(h.left)
+		shards(h.p,t,h.part)
+		if h.part:
+			draw_fragments(tex("prop_swivel_cannon" if h.kind==4 else CORES[2]),h.p,t)
+			label(h.p.x-53,h.p.y+44,("CANNON" if h.kind==4 else "SHIELD CORE")+"  /  OFFLINE",11,GOLD)
+		label(h.p.x+16,h.p.y-20-t*48,"-%d"%h.damage,18,PAPER)
+	for fx in effects:
+		var p:Vector2=fx.p
+		var t:=.45-float(fx.left)
+		var alpha:=clampf(fx.left/.18,0,1)
+		match int(fx.kind):
+			Q.MONOWIRE:
+				var y:=lerpf(139,606,t/.45)
+				draw_line(Vector2(0,y),Vector2(720,y),Color(MINT,.18*alpha),18,true)
+				draw_line(Vector2(0,y),Vector2(720,y),Color(MINT,alpha),2,true)
+			Q.SLASH:
+				var v:=Vector2(520,610)
+				draw_line(p-v,p+v,Color(TINTS[3],alpha*.22),17,true)
+				draw_line(p-v,p+v,Color(PAPER,alpha),2.5,true)
+			Q.CHAIN,Q.DOMINO:draw_line(p,fx.end,Color(MINT,alpha),3,true)
+			Q.BARRIER:draw_arc(p.lerp(fx.end,.5),18+200*t,PI,TAU,56,Color(GOLD,alpha*.6),3,true)
+			Q.SHATTER,Q.BARRAGE:
+				if fx.kind==Q.SHATTER:draw_fragments(tex("prop_ice_bomb"),p,t)
+				shards(p,t,true)
+				draw_arc(p,18+t*240,0,TAU,60,Color(TINTS[2],alpha),3,true)
+			Q.POP:draw_arc(p,22+t*16,0,TAU,36,Color(TINTS[2],alpha*.5),1.5,true)
+			Q.BACKSTAB,Q.SHIELD_BREAK,Q.INTERRUPT:
+				var msg:String={Q.BACKSTAB:"背刺暴击!",Q.SHIELD_BREAK:"破盾!",Q.INTERRUPT:"中断!"}[fx.kind]
+				var offset:float={Q.BACKSTAB:0,Q.SHIELD_BREAK:18,Q.INTERRUPT:36}[fx.kind]
+				label(p.x-46,p.y-54-t*45-offset,msg,18,GOLD)
+	if host.state[R.BARRAGE]>0:
+		var p:=vec(host.state,R.BARRAGE_X)
+		var radius:float=22+host.state[R.BARRAGE]*120
+		draw_arc(p,radius,0,TAU,40,TINTS[2],2,true)
+		for i in 4:
+			var d:=Vector2.from_angle(i*PI/2)
+			draw_line(p+d*(radius-6),p+d*(radius+9),TINTS[2],2)
+	if impact_frames>0:
+		draw_rect(Rect2(5,80,710,890),Color(PAPER,.22),false,4)
+	if banner_left>0:
+		var y:=678.0
+		var x:=0.0
+		var found:=false
+		for anchor in [Vector2(0,678),Vector2(463,678),Vector2(0,156),Vector2(463,156)]:
+			var clear:=true
+			for j in range(0,host.balls.size(),B.STRIDE):
+				if Rect2(anchor,Vector2(257,60)).grow(host.balls[j+B.RADIUS]+4).has_point(vec(host.balls,j+B.X)):
+					clear=false
+					break
+			if clear:
+				y=anchor.y
+				x=anchor.x
+				found=true
+				break
+		if not found:return
+		var slide:=1.0-minf(smoothstep(0,.09,.65-banner_left),smoothstep(0,.12,banner_left))
+		draw_set_transform(Vector2(x+(-257 if x==0 else 257)*slide,0),0,Vector2.ONE)
+
+		var color:Color=TINTS[banner]
+		draw_colored_polygon(PackedVector2Array([Vector2(0,y),Vector2(257,y),Vector2(230,y+60),Vector2(0,y+60)]),Color(INK,.86))
+		draw_line(Vector2(0,y),Vector2(257,y),color,2)
+		var sheet:=tex(PORTRAITS[banner])
+		var side:=float(sheet.get_height())
+		draw_texture_rect_region(sheet,Rect2(3,y+2,67,56),Rect2(2.23*side,.06*side,.55*side,.46*side))
+		label(75,y+21,SKILLS[banner],12,color)
+		label(74,y+47,MOVES[banner],20,PAPER)

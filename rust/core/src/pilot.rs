@@ -16,6 +16,7 @@ pub struct Pilot {
     reaction_frames: u8,
     next_tactical: u32,
     pending_tactic: bool,
+    steering: Option<i8>,
     delay: [u8; 2],
     hold: [u8; 2],
 }
@@ -29,19 +30,29 @@ impl Pilot {
             reaction_frames: 0,
             next_tactical: 0,
             pending_tactic: false,
+            steering: None,
             delay: [0; 2],
             hold: [0; 2],
         }
     }
     pub fn pick(&self, g: &Game) -> usize {
-        if matches!(self.strategy, Strategy::Skilled | Strategy::CasualHuman) {
-            g.rewards
-                .iter()
-                .position(|r| matches!(r, Reward::Equip(_)))
-                .unwrap_or(0)
-        } else {
-            0
+        if self.strategy == Strategy::Skilled {
+            for preferred in [
+                Daemon::DashReset,
+                Daemon::VulnExecution,
+                Daemon::ShatterSplit,
+                Daemon::ArcBumper,
+            ] {
+                if let Some(index) = g
+                    .rewards
+                    .iter()
+                    .position(|reward| *reward == Reward::Equip(preferred))
+                {
+                    return index;
+                }
+            }
         }
+        0
     }
     pub fn input(&mut self, g: &Game) -> Input {
         let aim = if self.strategy == Strategy::Skilled {
@@ -57,20 +68,20 @@ impl Pilot {
             0.85
         };
         self.input.plunge = g.balls.iter().any(|b| b.mode == Mode::Ready) && g.power < aim;
-        // Bank a charged attack by releasing the flippers once the squad is ready.
-        if matches!(self.strategy, Strategy::CasualHuman | Strategy::Skilled)
-            && (g.round.charges.iter().map(|&c| u32::from(c)).sum::<u32>() >= 12
-                || g.battle.units[4..].iter().all(|u| u.hp <= 0.))
+        if (g.balls[0].mode == Mode::Free || self.strategy == Strategy::Skilled)
+            && !g.balls[0].in_plunger_lane()
         {
-            self.input.left = false;
-            self.input.right = false;
-            self.input.nudge = false;
-            return self.input;
+            self.input.plunge = match self.strategy {
+                Strategy::Skilled => g.dash_charge >= 1. && !g.dash_aiming,
+                Strategy::CasualHuman => g.dash_charge >= 1. && g.frame.is_multiple_of(72),
+                Strategy::BlindSpam => g.frame % 359 < 73,
+                Strategy::NoFlipper => false,
+            };
         }
         match self.strategy {
             Strategy::NoFlipper => {}
             Strategy::BlindSpam => {
-                if g.frame.is_multiple_of(3) {
+                if g.frame.is_multiple_of(14) {
                     self.input.left = self.rng.below(2) == 1;
                     self.input.right = self.rng.below(2) == 1;
                 }
@@ -140,6 +151,17 @@ impl Pilot {
                 .any(|b| b.mode == Mode::Swivel && b.timer >= 24)
         {
             self.input.plunge = true;
+        }
+        self.input.aim_axis = 0.;
+        if g.dash_aiming && self.strategy == Strategy::Skilled {
+            self.input.left = false;
+            self.input.right = false;
+            let steering = self.steering.get_or_insert_with(|| plan_redirect(g));
+            self.input.plunge = *steering != 0;
+            self.input.aim_axis = steering.signum() as f32;
+            *steering -= steering.signum();
+        } else {
+            self.steering = None
         }
         self.input
     }
@@ -227,18 +249,18 @@ impl Pilot {
 }
 fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
     let mut best = (-1e6, 0);
-    for delay in 0..20 {
+    for delay in (0..20).step_by(3) {
         let mut b = b.clone();
         let mut lift = g.lift;
         let mut score = 0.;
         let mut hits = Vec::new();
         let mut swung = false;
-        for frame in 0..95 {
+        for frame in 0..48 {
             let held = (delay..delay + 9).contains(&frame);
             for _ in 0..4 {
                 let old = lift;
                 lift = lift_flippers(old, held && index == 0, held && index != 0);
-                b.step(old, lift, g.lock_lit, g.drops, 0, &mut hits);
+                b.step(old, lift, false, g.drops, 0, &mut hits);
                 for h in hits.drain(..) {
                     score += match h {
                         Hit::Flip(_) => {
@@ -247,23 +269,25 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                         }
                         Hit::Ramp => 34.,
                         Hit::Orbit => 22.,
-                        Hit::Drop(_) => {
-                            if g.lock_lit {
-                                5.
-                            } else {
-                                27.
-                            }
-                        }
+                        Hit::Drop(_) => 27.,
                         Hit::SaucerReward => 35.,
                         Hit::Spinner(_) => 50.,
                         Hit::Ice(_) => 85.,
-                        Hit::Chevron(i) if g.lit_lanes() & (1 << i) != 0 => 45.,
+                        Hit::Chevron(i) if i == g.flashing => 45.,
                         Hit::Boost => 160.,
                         Hit::Lock => 90.,
                         Hit::Pop(_) => 3.,
                         _ => 0.,
                     };
                 }
+            }
+            if swung
+                && g.enemies
+                    .iter()
+                    .any(|e| e.alive() && (e.p - b.p).len() <= e.radius + b.radius())
+            {
+                score += 70.;
+                break;
             }
             if b.p.y > 500. {
                 score -= 28.;
@@ -282,6 +306,47 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
         }
         if score > best.0 {
             best = (score, delay)
+        }
+    }
+    best.1
+}
+
+// Try reachable angles against the same rails, toys and flippers the real shot will meet.
+// The controller can only enact the result by holding the aim button and steering.
+fn plan_redirect(g: &Game) -> i8 {
+    let mut best = (f32::NEG_INFINITY, 0);
+    let mut hits = Vec::new();
+    for offset in (-24i8..=24).step_by(3) {
+        let mut b = g.balls[0].clone();
+        let angle = g.dash_aim_angle + offset as f32 * 0.042;
+        b.free(b.p, vec2(angle.cos(), angle.sin()) * 1700.);
+        b.dashing = true;
+        let mut score = -f32::from(offset.abs()) * 0.2;
+        for tick in 0..60 {
+            hits.clear();
+            b.step(g.lift, g.lift, false, g.drops, 0, &mut hits);
+            if let Some(e) = g
+                .enemies
+                .iter()
+                .find(|e| e.alive() && (b.p - e.p).len() <= e.radius + b.radius())
+            {
+                score += 75.
+                    + if e.red() { 50. } else { 0. }
+                    + if e.hp <= 35. { 18. } else { 0. }
+                    + if e.kind == EnemyKind::Boss { 30. } else { 0. }
+                    - tick as f32 * 0.5;
+                break;
+            }
+            if hits.iter().any(|h| matches!(h, Hit::Ice(_))) {
+                score += 20.
+            }
+            if b.p.y > 493. {
+                score -= 55.;
+                break;
+            }
+        }
+        if score > best.0 {
+            best = (score, offset)
         }
     }
     best.1

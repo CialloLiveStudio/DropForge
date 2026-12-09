@@ -1,238 +1,59 @@
 use super::*;
-
 impl Game {
-    pub fn has(&self, daemon: Daemon) -> bool {
-        self.daemons & daemon.bit() != 0
+    pub fn has(&self, d: Daemon) -> bool {
+        self.daemons & d.bit() != 0
     }
-
-    pub(super) fn roll_rewards(&mut self) {
+    pub(super) fn offer(&mut self) {
         self.rewards.clear();
-        if self.daemons.count_ones() < 5 {
-            let mut pool: Vec<_> = Daemon::ALL.into_iter().filter(|d| !self.has(*d)).collect();
-            for _ in 0..2.min(pool.len()) {
-                let i = self.rng.below(pool.len() as u32) as usize;
-                self.rewards.push(Reward::Equip(pool.swap_remove(i)));
-            }
-        }
-        let mut cores = CoreType::CYCLE.to_vec();
-        while self.rewards.len() < 3 {
-            let i = self.rng.below(cores.len() as u32) as usize;
-            self.rewards.push(Reward::Expand(cores.swap_remove(i)));
-        }
-        self.rewards.rotate_left(self.rng.below(3) as usize);
-    }
-
-    pub(super) fn apply_reward(&mut self, reward: Reward) {
-        match reward {
-            Reward::Equip(d) if !self.has(d) && self.daemons.count_ones() < 5 => {
-                self.daemons |= d.bit();
-                self.metrics.daemons += 1;
-                if d == Daemon::NoSafetyOverdrive {
-                    self.post_timer = 0;
-                }
-            }
-            Reward::Expand(c) => self.core_queue.push_back(c),
-            _ => {}
+        let mut pool: Vec<_> = Daemon::ALL.into_iter().filter(|&d| !self.has(d)).collect();
+        for _ in 0..3 {
+            let index = self.rng.below(pool.len() as u32) as usize;
+            self.rewards.push(Reward::Equip(pool.swap_remove(index)));
         }
     }
-
-    pub(super) fn spawn_support(&mut self, core: CoreType, at: Vec2, velocity: Vec2, ticks: u16) {
-        let mut b = self.fresh();
-        b.core = core;
-        b.support = true;
-        b.shadow = ticks;
-        b.free(at, velocity * core.speed());
-        self.balls.push(b);
-        self.refresh_stack();
+    pub(super) fn split(&mut self, at: Vec2) {
+        for vx in [-210., 210.] {
+            let mut b = Ball::new(self.next_ball);
+            self.next_ball += 1;
+            b.core = CoreType::NanoSplit;
+            b.support = true;
+            b.shadow = 1440;
+            b.free(at, vec2(vx, -260.));
+            self.balls.push(b);
+        }
     }
-
-    pub(super) fn toy_hit(&mut self, i: usize, at: Vec2) {
-        self.round.impact(screen_x(at.x));
-        let voltage = self.has(Daemon::HighVoltageCombo);
+    pub(super) fn credit(&mut self, i: usize) {
         let b = &mut self.balls[i];
-        self.combo += u32::from(b.core.hit_credit());
-        if b.core == CoreType::BlackwallGhost {
-            self.arcs.push(ToyArc {
-                kind: ArcKind::Blackwall,
-                ball: b.id,
-                from: b.p,
-                to: at,
-                age: 0,
-            });
-        }
-        if voltage {
-            b.streak += 1;
-            if b.streak == 5 {
-                b.streak = 0;
-                for charge in &mut self.round.charges {
-                    *charge = charge.saturating_add(1);
-                }
-            }
-        }
-        if b.core == CoreType::NanoSplit && !b.support {
-            b.toy_hits += 1;
-            if b.toy_hits == 3 {
-                b.toy_hits = 0;
-                for vx in [-380., 380.] {
-                    self.spawn_support(CoreType::NanoSplit, at, vec2(vx, -580.), 1560);
-                }
-            }
+        let core = b.core;
+        b.toy_hits = (b.toy_hits + 1) % 3;
+        let split = !b.support && core == CoreType::NanoSplit && b.toy_hits == 0;
+        let at = b.p;
+        self.dash_charge = (self.dash_charge
+            + (if core == CoreType::Sandevistan {
+                1.5
+            } else {
+                1.
+            }) * (if self.frenzy > 0. { 2. } else { 1. })
+                / 7.)
+            .min(2.);
+        if split {
+            self.split(at)
         }
     }
-
-    pub(super) fn arc_jump(&mut self, i: usize, from: Vec2) {
-        if !self.has(Daemon::ArcJump) {
+    pub(super) fn shatter(&mut self, slot: usize) {
+        if self.ice[slot].take().is_none() {
             return;
         }
-        self.bumper_parity = !self.bumper_parity;
-        if self.bumper_parity {
-            return;
-        }
-        let standing = self.drops.iter().filter(|down| !**down).count();
-        if standing != 0 {
-            let n = self.rng.below(standing as u32) as usize;
-            let j = (0..3).filter(|j| !self.drops[*j]).nth(n).unwrap();
-            self.arcs.push(ToyArc {
-                kind: ArcKind::ArcJump,
-                ball: self.balls[i].id,
-                from,
-                to: DROPS[j],
-                age: 0,
-            });
-            self.handle(i, Hit::Drop(j));
-        }
-    }
-
-    pub(super) fn shatter_split(&mut self) {
-        if self.has(Daemon::ShatterSplit)
-            && let Some(main) = self.card_ball()
-        {
-            self.spawn_support(
-                CoreType::NanoSplit,
-                self.balls[main].p,
-                vec2(410., -550.),
-                1440,
-            );
-        }
-    }
-
-    pub fn lit_lanes(&self) -> u8 {
-        if self.frenzy_frames > 0 {
-            0b11111
-        } else {
-            self.spotlight
-        }
-    }
-
-    fn stacking(&self) -> bool {
-        self.frenzy_frames > 0
-            && self
-                .balls
-                .iter()
-                .filter(|b| b.mode != Mode::Ready)
-                .nth(1)
-                .is_some()
-    }
-
-    pub(super) fn refresh_stack(&mut self) {
-        if self.stacking() {
-            if self.stack_frames == 0 {
-                self.metrics.stacks += 1;
-            }
-            self.stack_frames = self.frenzy_frames;
-        } else {
-            self.stack_frames = 0;
-        }
-    }
-
-    pub fn orbital_multiplier(&self) -> f32 {
-        if self.stacking() {
-            3.
-        } else if self.frenzy_frames > 0 {
-            2.
-        } else {
-            1.
-        }
-    }
-
-    pub(super) fn ice_mask(&self) -> u8 {
-        self.ice
-            .iter()
-            .flatten()
-            .fold(0, |mask, node| mask | node.kind.bit())
-    }
-
-    pub(super) fn tick_effect_timers(&mut self) {
-        self.burnout_frames = self.burnout_frames.saturating_sub(1);
-        self.frenzy_frames = self.frenzy_frames.saturating_sub(1);
-        self.arcs.retain_mut(|arc| {
-            arc.age += 1;
-            arc.age < 12
-        });
-        self.refresh_stack();
-    }
-    pub(super) fn tick_cyberware(&mut self) {
-        for slot in &mut self.ice {
-            let Some(node) = slot else { continue };
-            if node.frames_left == 0 {
-                continue;
-            } // Ramp lock persists until breached.
-            node.frames_left -= 1;
-            if node.frames_left == 0 {
-                if node.kind == IceKind::LogicBomb {
-                    self.round.bombs = self.round.bombs.saturating_add(1);
-                }
-                *slot = None;
-            }
-        }
-        self.battle.elapsed += 1;
-        if self.wave >= 2 && self.battle.elapsed.is_multiple_of(420) {
-            let i = (self.wave - 2 + self.battle.elapsed as usize / 420) % 3;
-            self.ice[i].get_or_insert_with(|| IceNode::new(IceKind::ALL[i]));
-        }
-        self.refresh_stack();
-    }
-
-    pub(super) fn hit_ice(&mut self, i: usize, kind: IceKind) {
-        let Some(node) = &mut self.ice[kind as usize] else {
-            return;
-        };
-        let damage = if self.balls[i].core == CoreType::GorillaHeavy {
-            2
-        } else {
-            1
-        };
-        node.hp = node.hp.saturating_sub(damage);
-        let broken = node.hp == 0;
-        let at = kind.center();
-        self.toy_hit(i, at);
-
-        if !broken {
-            return;
-        }
-        self.ice[kind as usize] = None;
-        self.emit(
-            match kind {
-                IceKind::LogicBomb => "Defuse",
-                IceKind::RampIceLock => "Unlock",
-                IceKind::EmGravityWell => "IceGlitch",
-            },
-            at,
-            None,
-        );
+        let (kind, p) = ICE_PORTS[slot];
+        self.fx(Cue::Shatter, p, p);
         self.metrics.ice_cleared += 1;
-        self.frenzy_frames = self.frenzy_frames.max(720);
-        self.refresh_stack();
-        if let Some(target) = self.enemy_target(screen_x(at.x)) {
-            self.battle.units[target].armor_break = 1;
+        if kind == IceKind::LogicBomb {
+            self.blast(p, 68., 24.)
+        } else {
+            self.frenzy = 10.
         }
-        self.strike(Impact::Heavy, at);
-        self.shatter_split();
-        if self.has(Daemon::IceFeedback) {
-            self.round.team_shield += 6.;
-            for dx in [-42., 0., 42.] {
-                self.strike(Impact::Pulse, at + vec2(dx, 0.));
-            }
+        if self.has(Daemon::ShatterSplit) {
+            self.split(p)
         }
     }
 }

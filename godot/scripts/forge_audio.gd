@@ -7,13 +7,16 @@ const NOTES:={"BoostEjector":7,"Revive":12,"Quickhack":9,"Resolution":-12,"Overc
 	"Kickback":2,"Alarm":-10,"Shock":-12,"Meteor":0,"MeteorImpact":-12,"Chevron":7,"Surge":12,"BallReady":12}
 var enabled:=true
 var samples:Dictionary={}
-var players:Array[AudioStreamPlayer]=[]
+var players:Array[AudioStreamPlayer2D]=[]
 var voice:=0
 
 func _ready()->void:
 	for cue in NOTES:samples[cue]=synthesize(cue)
 	for i in 10:
-		var player:=AudioStreamPlayer.new()
+		var player:=AudioStreamPlayer2D.new()
+		player.attenuation=0
+		player.max_distance=1800
+		player.panning_strength=1.6
 		player.volume_db=-13
 		add_child(player)
 		players.append(player)
@@ -22,11 +25,12 @@ func combo_pitch(combo:int)->float:
 	var n:=clampi(combo,0,9)
 	return pow(2,(float(STEPS[n%5])+12*(n/5))/12)
 
-func play_cue(cue:String,pitch:=1.0)->void:
+func play_cue(cue:String,pitch:=1.0,at:=Vector2(360,520))->void:
 	if not enabled:return
 	var player:=players[voice]
 	voice=(voice+1)%players.size()
 	player.stream=samples[cue]
+	player.position=at
 	player.pitch_scale=pitch
 	player.play()
 

@@ -1,10 +1,6 @@
-use crate::{ArcKind, CoreType, Daemon, IceKind, IceNode, Reward, ToyArc};
-use crate::{battle::*, forge::*};
+use crate::*;
 use serde::Serialize;
 mod cyberware;
-mod round;
-pub use round::*;
-
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
 impl Rng {
@@ -26,483 +22,629 @@ pub enum Phase {
     Victory,
     Defeat,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[repr(usize)]
-pub enum Module {
-    Bumper,
-    Spore,
-    Furnace,
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+pub enum Cue {
+    Plunge,
+    Clack,
+    Pop,
     Ramp,
-    Mortar,
-    Frost,
-    Targets,
-    Ward,
-    Prism,
-    Sling,
-    Mine,
-    Magnet,
+    Orbit,
+    Drain,
+    Drop,
+    Backstab,
+    ShieldBreak,
+    Interrupt,
+    Barrier,
+    Monowire,
+    Crosshair,
+    Barrage,
+    Slash,
+    Chain,
+    Shatter,
+    Dash,
+    BallSave,
+    Attack,
+    Domino,
+    Cannon,
+    SkillShot,
 }
-impl Module {
-    pub const ALL: [Self; 12] = [
-        Self::Bumper,
-        Self::Spore,
-        Self::Furnace,
-        Self::Ramp,
-        Self::Mortar,
-        Self::Frost,
-        Self::Targets,
-        Self::Ward,
-        Self::Prism,
-        Self::Sling,
-        Self::Mine,
-        Self::Magnet,
-    ];
-    pub fn bay(self) -> usize {
-        self as usize / 3
-    }
-    pub fn class(self) -> crate::Ultimate {
-        use crate::Ultimate::*;
-        [
-            Jaunt, Slam, Slam, Beam, Beam, Frost, Dome, Dome, Venom, Slam, Jaunt, Frost,
-        ][self as usize]
-    }
-}
-#[derive(Clone, Debug, Serialize)]
-pub struct Modules(pub [Module; 4]);
-impl Default for Modules {
-    fn default() -> Self {
-        Self([Module::Bumper, Module::Ramp, Module::Targets, Module::Sling])
-    }
-}
-#[derive(Clone, Copy, Debug, Serialize, Default)]
-pub struct Metrics {
-    pub rounds: u32,
-    pub revives: u32,
-    pub interrupts: u32,
-    pub cores: u32,
-    pub daemons: u32,
-    pub overclocks: u32,
-    pub ice_cleared: u32,
-    pub stacks: u32,
-    pub strikes: u32,
-    pub banks: u32,
-    pub chevrons: u32,
-    pub surges: u32,
-    pub spins: u32,
-    pub post_saves: u32,
-    pub drains: u32,
-    pub ramps: u32,
-    pub orbits: u32,
-    pub multiballs: u32,
-    pub max_multiplier: u8,
-    pub bumpers: u32,
-    pub skills: u32,
-}
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct Event {
-    pub kind: &'static str,
+    pub frame: u32,
+    pub kind: Cue,
     pub from: Vec2,
-    pub to: Option<Vec2>,
+    pub to: Vec2,
+    pub lifetime: f32,
 }
-#[derive(Clone, Serialize)]
+#[derive(Default, Debug)]
+pub struct Metrics {
+    pub spins: u32,
+    pub drains: u32,
+    pub dashes: u32,
+    pub interrupts: u32,
+    pub skills: u32,
+    pub ice_cleared: u32,
+}
 pub struct Game {
-    /// Front is the next paid launch. Rotate only when the plunger releases.
-    pub core_queue: std::collections::VecDeque<CoreType>,
-    pub daemons: u8,
-    pub rewards: Vec<Reward>,
-    pub ice: [Option<IceNode>; 3],
-    pub frenzy_frames: u16,
-    pub stack_frames: u16,
-    pub burnout_frames: u16,
-    pub arcs: Vec<ToyArc>,
-    bumper_parity: bool,
     pub phase: Phase,
     pub wave: usize,
+    pub frame: u32,
+    pub enemies: Vec<Enemy>,
     pub balls: Vec<Ball>,
-    pub lift: [f32; 3],
-    pub lanes: [bool; 3],
-    pub spotlight: u8,
-    pub surge_age_left: u8,
-    pub flashing: usize,
-    pub drops: [bool; 3],
-    pub lock_lit: bool,
-    pub multiplier: u8,
-    pub energy: u8,
+    pub hp: f32,
+    pub shield: f32,
+    pub core_queue: [CoreType; 4],
+    pub daemons: u8,
+    pub rewards: Vec<Reward>,
+    pub ice: [Option<IceNode>; ICE_PORTS.len()],
+    pub frenzy: f32,
+    pub save: f32,
+    pub barrier: f32,
+    pub bounces: u8,
+    pub dash_charge: f32,
+    pub dash_aiming: bool,
+    pub dash_aim_angle: f32,
+    pub dash_active_timer: f32,
+    aim_frames: u8,
+    pub pips: [u8; 4],
+    pub barrage: Option<(Vec2, f32)>,
+    pub hitstop: f32,
+    pub events: Vec<Event>,
+    pub metrics: Metrics,
     pub power: f32,
-    pub save: u16,
-    pub reload: u16,
-    pub plunger_ball_ready: bool,
-    pub new_ball_alert_timer: u32,
-    pub ammo_reload_just_triggered: bool,
-    pub magazine: std::collections::VecDeque<Ammo>,
-    pub emergency: u16,
-    pub milestones: u8,
-    pub embers: Vec<(Vec2, u8)>,
-    pub kicker_flash: u8,
-    pub feedback: Vec<(f32, u8, Ammo)>,
-    pub post_timer: u16,
-    post_hits: u8,
+    pub lift: [f32; 3],
+    pub drops: [bool; 3],
+    pub flashing: usize,
+    pub lanes: [bool; 3],
+    pub nudge: u16,
     pub kickback: bool,
-    pub gate_angle: f32,
     pub spinner_angle: f32,
     pub spinner_speed: f32,
-    spin_travel: f32,
     spin_owner: u32,
-    pub nudge: u16,
-    pub combo: u32,
-    pub multiball: bool,
-    pub frame: u32,
-    pub round: Round,
-    pub battle: Battle,
-    pub metrics: Metrics,
-    pub effects: Vec<CabinetEffect>,
-    pub selected_ball: u32,
-    pub flash: [u8; 4],
-    pub contacts: [Vec2; 4],
-    pub modules: Modules,
-
-    #[serde(skip)]
-    rng: Rng,
-    #[serde(skip)]
-    last: Input,
-    #[serde(skip)]
+    spin_travel: f32,
     next_ball: u32,
-    #[serde(skip)]
-    events: Vec<Event>,
+    last: Input,
+    rng: Rng,
+    substep_credit: f32,
+    ice_clock: f32,
 }
-
 impl Game {
     pub fn new(seed: u64) -> Self {
         let mut rng = Rng::new(seed);
-        let flashing = rng.below(3) as usize;
-        let mut core_queue = std::collections::VecDeque::from(CoreType::CYCLE);
+        let enemies = formation(1, &mut rng);
+        let mut core_queue = CoreType::CYCLE;
         core_queue.rotate_left((seed % 4) as usize);
-        let mut first = Ball::new(1);
-        first.core = core_queue[0];
-        let mut game = Self {
-            round: Round::default(),
+        let mut main = Ball::new(1);
+        main.core = core_queue[0];
+        Self {
+            phase: Phase::Battle,
+            wave: 1,
+            frame: 0,
+            enemies,
+            balls: vec![main],
+            hp: 50.,
+            shield: 0.,
             core_queue,
             daemons: 0,
             rewards: vec![],
-            ice: [None; 3],
-            frenzy_frames: 0,
-            stack_frames: 0,
-            burnout_frames: 0,
-            arcs: vec![],
-            bumper_parity: false,
-            phase: Phase::Battle,
-            wave: 1,
-            balls: vec![first],
-            lift: [0.; 3],
-            lanes: [false; 3],
-            spotlight: 1 << (seed % 5) | 1 << ((seed % 5 + 2) % 5),
-            surge_age_left: 0,
-            flashing,
-            drops: [false; 3],
-            lock_lit: false,
-            multiplier: 1,
-            energy: 0,
+            ice: [None; ICE_PORTS.len()],
+            frenzy: 0.,
+            save: 6.,
+            barrier: 0.,
+            bounces: 0,
+            dash_charge: 0.,
+            dash_aiming: false,
+            dash_aim_angle: 0.,
+            dash_active_timer: 0.,
+            aim_frames: 0,
+            pips: [0; 4],
+            barrage: None,
+            hitstop: 0.,
+            events: vec![],
+            metrics: Metrics::default(),
             power: 0.,
-            save: 0,
-            reload: 0,
-            plunger_ball_ready: true,
-            new_ball_alert_timer: 0,
-            ammo_reload_just_triggered: true,
-            magazine: [Ammo::Standard; 3].into(),
-            emergency: 0,
-            milestones: 0,
-            feedback: vec![],
-            embers: vec![],
-            kicker_flash: 0,
-            post_timer: 0,
-            post_hits: 0,
+            lift: [0.; 3],
+            drops: [false; 3],
+            flashing: rng.below(3) as usize,
+            lanes: [false; 3],
+            nudge: 0,
             kickback: true,
-            gate_angle: 0.,
             spinner_angle: 0.,
             spinner_speed: 0.,
-            spin_travel: 0.,
             spin_owner: 0,
-            nudge: 0,
-            combo: 0,
-            multiball: false,
-            frame: 0,
-            battle: Battle::default(),
-            metrics: Metrics {
-                max_multiplier: 1,
-                ..Default::default()
-            },
-            effects: vec![],
-            selected_ball: 1,
-            flash: [0; 4],
-            contacts: [Vec2::default(); 4],
-            modules: Modules::default(),
-
-            rng,
-            last: Input::default(),
+            spin_travel: 0.,
             next_ball: 2,
-            events: vec![],
-        };
-        game.encounter();
-        game
-    }
-    pub(crate) fn card_ball(&self) -> Option<usize> {
-        self.balls
-            .iter()
-            .position(|b| b.id == self.selected_ball && !b.support)
-            .or_else(|| self.balls.iter().position(|b| !b.support))
-    }
-    pub fn set_pull(&mut self, power: f32) {
-        if self.phase == Phase::Battle && self.balls.iter().any(|b| b.mode == Mode::Ready) {
-            self.power = power.clamp(0., 1.);
-            self.plunger_ball_ready = false;
-            self.last.plunge = true;
+            last: Input::default(),
+            rng,
+            substep_credit: 0.,
+            ice_clock: 0.,
         }
     }
     pub fn choose(&mut self, slot: usize) -> bool {
-        if self.phase != Phase::Upgrade || slot >= self.rewards.len() {
+        if self.phase != Phase::Upgrade {
             return false;
         }
-        if let Some(&reward) = self.rewards.get(slot) {
-            self.apply_reward(reward);
+        let Some(&Reward::Equip(d)) = self.rewards.get(slot) else {
+            return false;
+        };
+        if self.daemons.count_ones() >= 5 {
+            return false;
         }
-        self.rewards.clear();
-        self.ice = [None; 3];
-
+        self.daemons |= d.bit();
         self.wave += 1;
+        self.enemies = formation(self.wave, &mut self.rng);
+        self.rewards.clear();
+        self.ice = [None; ICE_PORTS.len()];
         self.phase = Phase::Battle;
-        self.milestones = 0;
-        self.encounter();
-        self.chamber();
+        self.save = 6.;
+        for b in &mut self.balls {
+            b.enemy_contacts = 0
+        }
         true
     }
-    pub fn step(&mut self, input: Input) -> &[Event] {
-        self.events.clear();
-        if self.phase != Phase::Battle {
-            return &self.events;
+    pub fn set_pull(&mut self, power: f32) {
+        if self.balls[0].mode == Mode::Ready {
+            self.power = power.clamp(0., 1.);
+            self.last.plunge = true
         }
-        self.ammo_reload_just_triggered = self.frame == 0;
-        if self.ammo_reload_just_triggered {
-            self.emit("BallReady", FEED, None);
+    }
+    fn fx(&mut self, kind: Cue, from: Vec2, to: Vec2) {
+        self.events.push(Event {
+            frame: self.frame,
+            kind,
+            from,
+            to,
+            lifetime: 0.45,
+        })
+    }
+    fn hurt(&mut self, d: f32) {
+        let absorbed = self.shield.min(d);
+        self.shield -= absorbed;
+        self.hp = (self.hp - d + absorbed).max(0.);
+        if self.hp == 0. {
+            self.phase = Phase::Defeat
         }
-        if self.plunger_ball_ready {
-            self.new_ball_alert_timer += 1;
-        }
-        self.effects.retain_mut(|fx| {
-            fx.age += 1;
-            fx.age
-                < if matches!(
-                    fx.kind,
-                    Impact::Death
-                        | Impact::Ultimate
-                        | Impact::Shatter
-                        | Impact::Jackpot
-                        | Impact::DropFlight
-                ) {
-                    48
-                } else {
-                    18
-                }
-        });
-        self.frame += 1;
-        self.tick_effect_timers();
-        let resolving = self.round.phase == BattlePhase::Resolution;
-        if resolving && self.balls.is_empty() {
-            self.nudge = self.nudge.saturating_sub(1);
-            self.last = input;
-            self.resolve_frame();
-            return &self.events;
-        }
-        if self
-            .balls
+    }
+    fn aim_target(&self) -> Option<Vec2> {
+        let p = self.balls[0].p;
+        self.enemies
             .iter()
-            .any(|b| !b.support && b.mode != Mode::Ready)
+            .filter(|e| e.alive())
+            .map(|e| {
+                (
+                    if e.red() {
+                        0
+                    } else if e.kind.part() {
+                        2
+                    } else {
+                        3
+                    },
+                    e.p,
+                )
+            })
+            .chain(
+                self.ice
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| n.is_some_and(|n| n.kind == IceKind::LogicBomb))
+                    .map(|(slot, _)| (1, ICE_PORTS[slot].1)),
+            )
+            .min_by(|(a, x), (b, y)| {
+                a.cmp(b)
+                    .then_with(|| (*x - p).len().total_cmp(&(*y - p).len()))
+            })
+            .map(|(_, p)| p)
+    }
+    fn control(&mut self, input: Input) {
+        let mode = self.balls[0].mode;
+        if mode == Mode::Ready {
+            if input.plunge {
+                self.power = input.drag.unwrap_or(self.power + 1. / 48.).clamp(0., 1.)
+            } else if self.last.plunge {
+                self.balls[0].launch(self.power);
+                self.power = 0.;
+                self.fx(Cue::Plunge, FEED, FEED)
+            }
+            return;
+        }
+        if mode == Mode::Swivel && self.dash_charge < 1. && input.plunge && !self.last.plunge {
+            self.balls[0].fire_swivel();
+            self.hit(0, Hit::SwivelFire);
+            return;
+        }
+        if (input.plunge || input.aim)
+            && !(self.last.plunge || self.last.aim)
+            && !self.balls[0].in_plunger_lane()
+            && self.dash_charge >= 1.
         {
-            self.round.active_frames += 1;
-            self.bridge_motion(self.round.time_scale());
-            self.tick_cyberware();
+            self.dash_aiming = true;
+            self.aim_frames = 0;
+            let delta = self.aim_target().unwrap_or(LANES[1]) - self.balls[0].p;
+            self.dash_aim_angle = delta.y.atan2(delta.x)
         }
-        self.surge_age_left = self.surge_age_left.saturating_sub(1);
-        for f in &mut self.flash {
-            *f = f.saturating_sub(1);
-        }
-        for (idx, down, prev) in [
-            (0, input.left, self.last.left),
-            (1, input.right, self.last.right),
-        ] {
-            if down && !prev {
-                if idx == 0 {
-                    self.lanes.rotate_left(1)
-                } else {
-                    self.lanes.rotate_right(1)
-                }
-                self.emit("Clack", PIVOTS[idx], None);
+        if self.dash_aiming {
+            self.aim_frames += 1;
+            self.dash_aim_angle += ((input.right as i8 - input.left as i8) as f32 + input.aim_axis)
+                .clamp(-1., 1.)
+                * 0.042;
+            if !(input.plunge || input.aim) || self.aim_frames >= 27 {
+                self.dash_charge -= 1.;
+                self.dash_aiming = false;
+                self.dash_active_timer = 0.35;
+                self.metrics.dashes += 1;
+                let dir = vec2(self.dash_aim_angle.cos(), self.dash_aim_angle.sin());
+                let p = self.balls[0].p;
+                self.balls[0].free(p, dir * 1700.);
+                self.fx(Cue::Dash, p, p + dir * 70.)
             }
         }
+    }
+    pub fn step(&mut self, input: Input) -> &[Event] {
+        if self.phase != Phase::Battle {
+            return &[];
+        }
+        self.frame += 1;
+        self.events.retain_mut(|e| {
+            e.lifetime -= 1. / 60.;
+            e.lifetime > 0.
+        });
+        let first_event = self.events.len();
+        self.control(input);
+        self.nudge = self.nudge.saturating_sub(1);
         if input.nudge && !self.last.nudge && self.nudge == 0 {
             self.nudge = 150;
             for b in &mut self.balls {
                 if b.mode == Mode::Free {
-                    b.vel = b.vel + vec2(if b.p.x < 193. { 76. } else { -76. }, -124.)
+                    b.vel = b.vel + vec2(if b.p.x < 190. { 76. } else { -76. }, -124.)
                 }
             }
-        } else {
-            self.nudge = self.nudge.saturating_sub(1);
         }
-        self.save = self.save.saturating_sub(1);
-        self.kicker_flash = self.kicker_flash.saturating_sub(1);
-        self.post_timer = self.post_timer.saturating_sub(1);
-        self.feedback.retain_mut(|(_, age, _)| {
-            *age += 1;
-            *age < 54
-        });
-        let waiting = self.balls.iter().position(|b| b.mode == Mode::Ready);
-        let fire = input.plunge && !self.last.plunge && input.drag.is_none();
-        let swivel = self.balls.iter().position(|b| b.mode == Mode::Swivel);
-        if !resolving
-            && fire
-            && let Some(i) = swivel
+        for (i, (down, was_down)) in [(input.left, self.last.left), (input.right, self.last.right)]
+            .into_iter()
+            .enumerate()
         {
-            self.balls[i].fire_swivel();
-            self.handle(i, Hit::SwivelFire);
-        }
-        if let Some(i) = waiting
-            && self.balls[i].mode == Mode::Ready
-            && self.reload == 0
-        {
-            if input.plunge {
-                self.plunger_ball_ready = false;
-                self.power = input.drag.unwrap_or(self.power + 1. / 48.).clamp(0., 1.);
-                self.balls[i].p.y = FEED.y + 22. * self.power;
-            } else if self.last.plunge {
-                self.spend_core();
-                self.balls[i].launch(self.power);
-                self.save = 0;
-                self.power = 0.;
-                self.emit("Plunge", FEED, None);
+            if down && !was_down {
+                self.fx(Cue::Clack, PIVOTS[i], PIVOTS[i]);
             }
         }
         self.last = input;
-        let mut hits = Vec::new();
-        for _ in 0..4 {
-            self.spin();
-            self.gate_angle =
-                (self.gate_angle + (if self.lock_lit { 0.03 } else { -0.03 })).clamp(0., 1.);
-            let old = self.lift;
-            self.lift = lift_flippers(old, input.left, input.right);
-            let n = self.balls.len();
-
-            for i in 0..n {
-                self.balls[i].trauma_active = self.round.trauma_hits > 0;
-                self.balls[i].ice_mask = self.ice_mask();
-                self.balls[i].post = self.post_timer > 0;
-                self.balls[i].kicker = self.kickback;
-                self.balls[i].gate_angle = self.gate_angle;
-                self.balls[i].hardware = self.modules.0.map(|m| (m as usize % 3) as u8);
-                self.balls[i].step(old, self.lift, self.lock_lit, self.drops, 0, &mut hits);
-                for h in hits.drain(..) {
-                    if self.round.phase == BattlePhase::BulletTime {
-                        self.handle(i, h);
-                    } else if h == Hit::Eject {
-                        self.balls[i].free(LOCK, vec2(140., 120.));
-                    }
-                }
-            }
-            let mut i = 0;
-            while i < self.balls.len() {
-                if self.balls[i].support && self.balls[i].shadow <= 1 {
-                    self.balls.remove(i);
-                } else if self.balls[i].p.y >= 508. {
-                    let ball = self.balls.remove(i);
-                    self.drain(ball);
-                } else {
-                    self.balls[i].shadow = self.balls[i].shadow.saturating_sub(1);
-                    i += 1;
-                }
-            }
-            self.multiball = self.balls.len() > 1;
-            self.refresh_stack();
-            if self.round.phase == BattlePhase::Resolution && !resolving {
+        let paused = self.hitstop.min(1. / 60.);
+        self.hitstop -= paused;
+        self.substep_credit += (1. - 60. * paused) * if self.dash_aiming { 0.48 } else { 4. };
+        while self.substep_credit >= 1. && self.phase == Phase::Battle {
+            self.substep_credit -= 1.;
+            self.tick(input);
+            if self.hitstop > 0. || self.phase != Phase::Battle {
+                self.substep_credit = self.substep_credit.fract();
                 break;
             }
         }
-        if resolving {
-            self.resolve_frame();
-        }
-        &self.events
+        &self.events[first_event..]
     }
-    pub fn showcase_scene(&mut self, scene: u8) {
-        *self = Self::new(u64::from(scene));
-        self.wave = match scene {
-            40 => 2,
-            41 | 42 => 3,
-            43 => 5,
-            _ => 1 + usize::from(scene) % 5,
-        };
-        self.encounter();
-        if !(40..=43).contains(&scene) {
-            return;
-        }
-        // Stage the table; the replay advances ordinary ticks through each combat beat.
-        self.round.active_frames = 438;
-        self.round.charges = [3, 4, 2, 3];
-        let lock_x = match scene {
-            40 => 532.,
-            42 => 162.,
-            _ => 402.,
-        };
-        for _ in 0..3 {
-            self.round.impact(lock_x);
-        }
-        self.daemons = Daemon::ArcJump.bit() | Daemon::ShieldCounter.bit();
-        self.balls[0].free(vec2(209., 353.), vec2(285., -190.));
-        self.plunger_ball_ready = false;
-        self.spend_core();
-        if scene == 42 {
-            self.battle.units[3].hp = 0.;
-            self.round.trauma_hits = 2;
-            let bomb = IceKind::LogicBomb;
-            self.ice[bomb as usize] = Some(IceNode::new(bomb));
-            self.spawn_support(CoreType::NanoSplit, bomb.center(), vec2(-90., 210.), 180);
-        }
-        // Keep an interruptible telegraph alive through the slash sequence.
-        let e = &mut self.battle.units[5];
-        e.intent_interruptible = true;
-        e.intent_kind = Intent::Ultimate;
-        e.intent_dmg = 96.;
-        if matches!(scene, 41 | 43) {
-            if scene == 43 {
-                self.round.charges = [5; 4];
+    fn tick(&mut self, input: Input) {
+        self.spin();
+        let old = self.lift;
+        self.lift = lift_flippers(old, input.left, input.right);
+        let mut hits = Vec::new();
+        for i in 0..self.balls.len() {
+            let b = &mut self.balls[i];
+            let prev = b.p;
+            let free = b.mode == Mode::Free;
+            b.dashing = i == 0 && self.dash_active_timer > 0.;
+            b.kicker = self.kickback;
+            b.ice_mask = self
+                .ice
+                .iter()
+                .enumerate()
+                .fold(0, |bits, (slot, n)| bits | ((n.is_some() as u8) << slot));
+            b.step(old, self.lift, false, self.drops, 0, &mut hits);
+            for h in hits.drain(..) {
+                self.hit(i, h)
             }
-            let mut main = self.balls.remove(0);
-            main.p.x = 221.;
-            self.drain(main);
+            if free && self.balls[i].mode == Mode::Free {
+                self.contact(i, prev)
+            }
+            if self.bounces > 0
+                && self.barrier > 0.
+                && self.balls[i].vel.y > 0.
+                && prev.y <= 488.
+                && self.balls[i].p.y >= 488.
+                && (159. ..221.).contains(&self.balls[i].p.x)
+            {
+                self.balls[i].vel.y = -610.;
+                if i != 0 {
+                    continue;
+                }
+                if self.has(Daemon::BarrierOverdrive) {
+                    self.dash_charge = (self.dash_charge + 0.5).min(2.)
+                }
+                self.bounces -= 1;
+                if self.bounces == 0 {
+                    self.barrier = 0.
+                }
+            }
         }
-    }
-
-    fn spend_core(&mut self) {
-        self.magazine.rotate_left(1);
-        self.core_queue.rotate_left(1);
-        self.metrics.cores += 1;
-    }
-    fn chamber(&mut self) {
-        if self.reload != 0 || self.balls.iter().any(|b| !b.support) {
-            return;
+        for b in self.balls.iter_mut().skip(1) {
+            b.shadow = b.shadow.saturating_sub(1)
         }
-        if let Some(&ammo) = self.magazine.front() {
-            self.emergency = 0;
-            let mut b = self.fresh();
+        self.balls
+            .retain(|b| !b.support || b.shadow > 0 && b.p.y < 508.);
+        if self.balls[0].p.y >= 508. && (DRAIN_LEFT..=DRAIN_RIGHT).contains(&self.balls[0].p.x) {
+            self.metrics.drains += 1;
+            let p = self.balls[0].p;
+            if self.save <= 0. {
+                self.hurt(14.);
+                self.core_queue.rotate_left(1);
+                self.fx(Cue::Drain, p, p)
+            } else {
+                self.fx(Cue::BallSave, p, p)
+            }
+            let mut b = Ball::new(self.next_ball);
+            self.next_ball += 1;
             b.core = self.core_queue[0];
-            b.ammo = ammo;
-            match ammo {
-                Ammo::Gold => b.points = 5,
-                Ammo::Flame => b.traits = 1024,
-                _ => {}
+            self.balls[0] = b;
+            self.dash_aiming = false;
+            self.dash_active_timer = 0.;
+            self.power = 0.;
+        }
+        self.dash_active_timer = (self.dash_active_timer - DT).max(0.);
+        self.barrier = (self.barrier - DT).max(0.);
+        if self.barrier == 0. {
+            self.bounces = 0
+        }
+        self.frenzy = (self.frenzy - DT).max(0.);
+        self.save = (self.save - DT).max(0.);
+        if let Some((p, t)) = self.barrage {
+            self.barrage = if t <= DT {
+                self.blast(p, 80., 40.);
+                for (slot, (kind, at)) in ICE_PORTS.into_iter().enumerate() {
+                    if kind == IceKind::LogicBomb && (at - p).len() <= 80. + ICE_RADIUS {
+                        self.shatter(slot)
+                    }
+                }
+                self.fx(Cue::Barrage, p, p);
+                None
+            } else {
+                Some((p, t - DT))
             }
-            self.balls.push(b);
-            self.plunger_ball_ready = true;
-            self.new_ball_alert_timer = 0;
-            self.ammo_reload_just_triggered = true;
-            self.emit("BallReady", FEED, None);
+        }
+        self.domino_contacts();
+        self.update_parts();
+        for i in 0..self.enemies.len() {
+            if self.enemies[i].tick(DT) {
+                let e = &self.enemies[i];
+                let p = e.p;
+                match e.attack {
+                    Attack::Strike => {
+                        let damage = e.attack_damage;
+                        if e.kind == EnemyKind::Boss {
+                            self.enemies[i].shield_hp = self.enemies[i].shield_max_hp
+                        }
+                        self.hurt(damage)
+                    }
+                    attack => {
+                        let k = if attack == Attack::Bomb {
+                            IceKind::LogicBomb
+                        } else {
+                            IceKind::EmGravityWell
+                        };
+                        if let Some(slot) = ICE_PORTS
+                            .iter()
+                            .enumerate()
+                            .position(|(slot, (kind, _))| *kind == k && self.ice[slot].is_none())
+                        {
+                            self.ice[slot] = Some(IceNode::new(k));
+                        }
+                    }
+                }
+                self.fx(Cue::Attack, p, p)
+            }
+        }
+        self.ice_clock += DT;
+        if self.ice_clock >= 1. / 60. {
+            self.ice_clock -= 1. / 60.;
+            for i in 0..self.ice.len() {
+                if let Some(n) = &mut self.ice[i] {
+                    n.frames_left -= 1;
+                    if n.frames_left == 0 {
+                        let bomb = n.kind == IceKind::LogicBomb;
+                        self.ice[i] = None;
+                        if bomb {
+                            self.hurt(12.)
+                        }
+                    }
+                }
+            }
+        }
+        if self.phase == Phase::Battle && self.enemies.iter().all(|e| !e.alive() || e.kind.part()) {
+            if self.wave == 5 {
+                self.phase = Phase::Victory
+            } else {
+                self.phase = Phase::Upgrade;
+                self.offer()
+            }
+        }
+    }
+    // A fast body transfers its impulse once on entry. Positional separation prevents
+    // overlapping targets from dealing damage again on every 240 Hz substep.
+    fn domino_contacts(&mut self) {
+        let multiplier = if self.has(Daemon::DominoCrash) {
+            2.
+        } else {
+            1.
+        };
+        for i in 0..self.enemies.len() {
+            let (left, right) = self.enemies.split_at_mut(i + 1);
+            let a = &mut left[i];
+            if !a.alive() {
+                continue;
+            }
+            for b in right.iter_mut().filter(|b| b.alive()) {
+                let delta = b.p - a.p;
+                let distance = delta.len();
+                let reach = a.radius + b.radius;
+                if distance >= reach {
+                    continue;
+                }
+                let normal = if distance > 0.0001 {
+                    delta.unit()
+                } else {
+                    vec2(1., 0.)
+                };
+                let closing = (a.vel - b.vel).dot(normal);
+                let correction = normal * ((reach - distance + 0.01) * 0.5);
+                a.p = a.p - correction;
+                b.p = b.p + correction;
+                if closing > 0. {
+                    a.vel = a.vel - normal * (0.8 * closing);
+                    b.vel = b.vel + normal * (0.8 * closing)
+                }
+                if closing > 85. {
+                    a.damage(6. * multiplier);
+                    b.damage(14. * multiplier);
+                    self.events.push(Event {
+                        frame: self.frame,
+                        kind: Cue::Domino,
+                        from: a.p,
+                        to: b.p,
+                        lifetime: 0.45,
+                    });
+                }
+            }
+        }
+    }
+    fn update_parts(&mut self) {
+        if self.wave != 5 {
+            return;
+        }
+        let boss = self.enemies[0].p;
+        self.enemies[1].p = boss + vec2(-41., -19.);
+        self.enemies[2].p = boss + vec2(41., -19.);
+        if !self.enemies[1].alive() {
+            self.enemies[0].attack_damage = 8.;
+        }
+        if !self.enemies[2].alive() {
+            self.enemies[0].shield_hp = 0.;
+            self.enemies[0].shield_max_hp = 0.;
+        }
+    }
+    fn interrupt(&mut self, j: usize) {
+        if self.enemies[j].red() {
+            let e = &mut self.enemies[j];
+            e.countdown = e.period;
+            e.true_damage(14.);
+            let p = e.p;
+            self.metrics.interrupts += 1;
+            self.fx(Cue::Interrupt, p, p);
+            if self.has(Daemon::DashReset) {
+                self.dash_charge = (self.dash_charge + 1.).min(2.)
+            }
+        }
+    }
+    fn contact(&mut self, i: usize, prev: Vec2) {
+        let mut mask = 0;
+        for j in 0..self.enemies.len() {
+            let e = &self.enemies[j];
+            if !e.alive() {
+                continue;
+            }
+            let b = &self.balls[i];
+            let reach = e.radius + b.radius();
+            if distance_to_segment(e.p, prev, b.p).len() > reach {
+                continue;
+            }
+            mask |= 1 << j;
+            if b.enemy_contacts & (1 << j) != 0 {
+                continue;
+            }
+            let normal = (prev - e.p).unit();
+            let front = e.shield_hp > 0. && normal.y >= 0.5;
+            let flank = e.shield_hp > 0. && !front;
+            let core = b.core;
+            let ghost = core == CoreType::BlackwallGhost;
+            let dash = i == 0 && self.dash_active_timer > 0.;
+            let breaking = front && (core == CoreType::GorillaHeavy || dash);
+            let mut damage = if b.support { 7. } else { 16. };
+            if dash {
+                damage *= 2.2
+            }
+            if self.has(Daemon::PsychoOverload) && self.hp < 40. {
+                damage *= 1.6
+            }
+            let execute = self.has(Daemon::VulnExecution);
+            let e = &mut self.enemies[j];
+            let p = e.p;
+            if breaking {
+                e.shield_hp = 0.;
+                e.stun = 2.;
+                e.vulnerable = e.vulnerable.max(2.);
+            } else if front && !ghost {
+                e.shield_hp = (e.shield_hp - damage).max(0.);
+                damage *= 0.25
+            }
+            if flank {
+                damage *= 1.8
+            }
+            if execute && e.vulnerable > 0. {
+                damage *= 1.85 / 1.35
+            }
+            if dash || breaking {
+                self.interrupt(j)
+            }
+            self.enemies[j].damage(damage);
+            if breaking {
+                self.fx(Cue::ShieldBreak, p, p)
+            } else if flank {
+                self.fx(Cue::Backstab, p, p)
+            }
+            self.enemies[j].vel = self.enemies[j].vel
+                - normal
+                    * if core == CoreType::GorillaHeavy {
+                        280.
+                    } else {
+                        38.
+                    };
+            if ghost {
+                self.fx(Cue::Chain, prev, p);
+                self.chain(j, 9.)
+            } else {
+                let b = &mut self.balls[i];
+                let inward = b.vel.dot(normal).min(0.);
+                b.p = p + normal * (reach + 0.05);
+                b.vel = b.vel - normal * (1.9 * inward);
+            }
+            self.credit(i);
+            self.update_parts();
+            if !ghost {
+                break;
+            }
+        }
+        self.balls[i].enemy_contacts = mask;
+    }
+    fn chain(&mut self, j: usize, damage: f32) {
+        let p = self.enemies[j].p;
+        if let Some(e) = self
+            .enemies
+            .iter_mut()
+            .enumerate()
+            .filter(|(i, e)| *i != j && e.alive())
+            .min_by(|(_, a), (_, b)| (a.p - p).len().total_cmp(&(b.p - p).len()))
+            .map(|(_, e)| e)
+        {
+            e.damage(damage);
+            let to = e.p;
+            self.fx(Cue::Chain, p, to);
+        }
+    }
+    fn blast(&mut self, p: Vec2, r: f32, damage: f32) {
+        for e in &mut self.enemies {
+            let d = e.p - p;
+            if e.alive() && d.len() < r + e.radius {
+                e.damage(damage);
+                e.vel = e.vel + d.unit() * 180.
+            }
         }
     }
     fn spin(&mut self) {
@@ -515,7 +657,7 @@ impl Game {
         let turns = (self.spin_travel / TAU) as u32;
         if turns > previous {
             self.metrics.spins += 1;
-            self.emit("Spinner", SPINNER, None);
+
             if turns.is_multiple_of(2)
                 && let Some(b) = self.balls.iter_mut().find(|b| b.id == self.spin_owner)
             {
@@ -523,250 +665,139 @@ impl Game {
             }
         }
     }
-    fn fresh(&mut self) -> Ball {
-        let mut b = Ball::new(self.next_ball);
-        b.core = self.core_queue[self.balls.len() % self.core_queue.len()];
-        self.next_ball += 1;
-        b
-    }
-    fn emit(&mut self, kind: &'static str, from: Vec2, to: Option<f32>) {
-        self.events.push(Event {
-            kind,
-            from,
-            to: to.map(|x| vec2(x, GROUND - 12.)),
-        });
-    }
-    fn set_multiplier(&mut self, level: u8) {
-        if level == self.multiplier {
-            return;
+    fn hit(&mut self, i: usize, h: Hit) {
+        let cue = match h {
+            Hit::Pop(j) => Some((Cue::Pop, POPS[j])),
+            Hit::Drop(j) => Some((Cue::Drop, DROPS[j])),
+            Hit::Orbit => Some((Cue::Orbit, ORBIT)),
+            Hit::Ramp => Some((Cue::Ramp, RAMP)),
+            Hit::SwivelFire => Some((Cue::Cannon, SWIVEL)),
+            _ => None,
+        };
+        if let Some((kind, p)) = cue {
+            self.fx(kind, p, p)
         }
-        self.multiplier = level;
-        self.metrics.max_multiplier = self.metrics.max_multiplier.max(level);
-    }
-    fn effect(&mut self, kind: Impact, from: Vec2, x: f32) {
-        self.effects.push(CabinetEffect {
-            kind,
-            from,
-            x,
-            age: 0,
-        });
-    }
-    fn strike(&mut self, kind: Impact, from: Vec2) {
-        let x = deployment_x(from.x);
-        let damage = if kind == Impact::Heavy { 4. } else { 1. };
-        if let Some(i) = self.enemy_target(screen_x(from.x)) {
-            self.battle.units[i].hp -= damage * self.orbital_multiplier();
-        }
-        self.effect(kind, from, x);
-        self.metrics.strikes += 1;
-        if kind == Impact::Heavy {
-            self.emit("Barrage", from, Some(x));
-        }
-    }
-    fn handle(&mut self, ball: usize, h: Hit) {
-        match h {
-            Hit::Ice(kind) => self.hit_ice(ball, kind),
-            Hit::Boost => {
-                self.bind(ball, 2, 2, POD);
-                self.emit("BoostEjector", POD, None);
-                self.effect(Impact::Pulse, POD, deployment_x(POD.x));
-            }
-            Hit::Trauma => self.revive_hit(ball),
-            Hit::SwivelFire => {
-                self.bind(ball, 1, 2, SWIVEL);
-                self.emit("Cannon", SWIVEL, None);
-                self.strike(Impact::Heavy, SWIVEL);
-            }
-            Hit::Chevron(i) => {
-                let lit = self.lit_lanes() & (1 << i) != 0;
-                let b = &mut self.balls[ball];
-                b.points = b.points.saturating_add(if lit { 2 } else { 1 });
-                if lit {
-                    self.toy_hit(ball, CHEVRONS[i]);
-
-                    self.strike(Impact::Pulse, CHEVRONS[i]);
-                    self.metrics.chevrons += 1;
-                    self.set_multiplier((self.multiplier + 1).min(4));
-                    let next = (i + 1 + self.rng.below(4) as usize) % 5;
-                    self.spotlight = 1 << next;
-                    if self.metrics.chevrons.is_multiple_of(2) {
-                        let second = (next + 2) % 5;
-                        let second = if second == i {
-                            (second + 1) % 5
-                        } else {
-                            second
-                        };
-                        self.spotlight |= 1 << second;
-                    }
-                    self.emit("Chevron", CHEVRONS[i], None);
-                    if self.metrics.chevrons.is_multiple_of(3) {
-                        for b in &mut self.balls {
-                            b.points = b.points.saturating_add(2);
-                        }
-                        self.metrics.surges += 1;
-                        self.surge_age_left = 60;
-                        self.strike(Impact::Heavy, CHEVRONS[i]);
-
-                        self.emit("Surge", CHEVRONS[i], Some(CAMP));
-                    }
+        let skill = match h {
+            Hit::Drop(j) => {
+                if self.drops[j] {
+                    return;
                 }
-            }
-            Hit::FlipperTouch => self.balls[ball].streak = 0,
-            Hit::Flip(i) => {
-                self.emit("Flip", tip(i, self.lift[i]), None);
-            }
-            Hit::Lane(i, launch) => {
-                self.lanes[i] = true;
-                if self.lanes.iter().all(|&lit| lit) {
-                    self.set_multiplier((self.multiplier + 1).min(4));
-                    self.post_timer = if self.has(Daemon::NoSafetyOverdrive) {
-                        0
-                    } else {
-                        POST_TICKS
-                    };
-                    self.lanes = [false; 3];
-                    self.emit("Multiplier", LANES[i], Some(CAMP));
+                self.drops[j] = true;
+                if self.drops == [true; 3] {
+                    self.pips[0] = 2;
+                    self.drops = [false; 3]
                 }
-                if launch && self.flashing == i && self.balls[ball].accurate_launch() {
-                    self.round.skill_shot = true;
-                    self.metrics.skills += 1;
-                    self.emit("Skill", LANES[i], Some(CAMP + 12.));
-                } else {
-                    self.emit("Lane", LANES[i], None);
-                }
-                if launch {
-                    self.flashing = self.rng.below(3) as usize;
-                }
-            }
-            Hit::Pop(i) => {
-                self.metrics.bumpers += 1;
-                self.round.bumpers += 1;
-                self.bind(
-                    ball,
-                    3,
-                    u16::from(self.round.bumpers.is_multiple_of(2)),
-                    POPS[i],
-                );
-                self.cabinet_hit(0, POPS[i]);
-                self.arc_jump(ball, POPS[i]);
-            }
-            Hit::Ramp => {
-                if self.balls[ball].mode == Mode::Ramp {
-                    self.metrics.ramps += 1;
-                }
-                self.bind(ball, 1, 1, RAMP);
-                self.cabinet_hit(1, RAMP);
-            }
-            Hit::Orbit => {
-                self.bind(ball, 2, 1, ORBIT);
-                self.metrics.orbits += 1;
-                self.emit("Orbit", ORBIT, None);
-            }
-            Hit::Drop(i) => {
-                if !self.drops[i] {
-                    self.drops[i] = true;
-                    let clear = self.drops == [true; 3];
-                    self.bind(ball, 0, if clear { 3 } else { 1 }, DROPS[i]);
-                    self.cabinet_hit(2, DROPS[i]);
-                    if clear {
-                        self.metrics.banks += 1;
-                        self.lock_lit = true;
-                        self.drops = [false; 3];
-                        self.shatter_split();
-                    }
-                }
-            }
-            Hit::Sling(at) => {
-                self.toy_hit(ball, at);
-                self.cabinet_hit(3, at);
+                Some(0)
             }
             Hit::Spinner(speed) => {
-                self.toy_hit(ball, SPINNER);
                 self.spinner_speed = (speed * 0.18).min(155.);
                 self.spin_travel = 0.;
-                self.spin_owner = self.balls[ball].id;
+                self.spin_owner = self.balls[i].id;
+                Some(1)
+            }
+            Hit::Boost => Some(1),
+            Hit::Pop(_) => Some(2),
+            Hit::Ramp | Hit::SwivelFire => Some(3),
+            Hit::Ice(k) => {
+                self.shatter(k);
+                None
+            }
+            Hit::Lane(j, launch) => {
+                self.lanes[j] = true;
+                if launch && j == self.flashing && self.balls[i].accurate_launch() {
+                    self.dash_charge = (self.dash_charge + 0.5).min(2.);
+                    self.fx(Cue::SkillShot, LANES[j], LANES[j]);
+                }
+                if launch {
+                    self.flashing = self.rng.below(3) as usize
+                }
+                return;
+            }
+            Hit::SaucerReward => {
+                self.kickback = true;
+                self.balls[i].points = self.balls[i].points.saturating_add(3);
+                None
             }
             Hit::Kickback => {
                 self.kickback = false;
-                self.kicker_flash = 12;
-                self.emit("Kickback", vec2(32., 465.), None);
-            }
-            Hit::PostSave => self.metrics.post_saves += 1,
-            Hit::SaucerReward => {
-                self.toy_hit(ball, SAUCER);
-
-                self.kickback = true;
-                self.balls[ball].points = self.balls[ball].points.saturating_add(3);
-            }
-            Hit::Lock => {
-                self.lock_lit = false;
-                self.emit("Charge", LOCK, None);
+                return;
             }
             Hit::Eject => {
-                self.balls[ball].free(LOCK, vec2(140., 120.));
-                let target = 3;
-                while self.balls.len() < target {
-                    let k = self.balls.len() as f32;
-                    self.spawn_support(
-                        CoreType::NanoSplit,
-                        LOCK,
-                        vec2(90. + 85. * k, -160. + 62. * k),
-                        1560,
-                    );
+                self.balls[i].free(LOCK, vec2(140., 120.));
+                return;
+            }
+            Hit::Flip(_) | Hit::FlipperTouch | Hit::PostSave => return,
+            _ => None,
+        };
+        self.credit(i);
+        if let Hit::Pop(j) = h
+            && self.has(Daemon::ArcBumper)
+        {
+            self.blast(POPS[j], 82., 8.)
+        }
+        if let Some(k) = skill {
+            self.pips[k] += 1;
+            if self.pips[k] >= 3 {
+                self.pips[k] = 0;
+                self.skill(k)
+            }
+        }
+    }
+    fn skill(&mut self, k: usize) {
+        self.metrics.skills += 1;
+        match k {
+            0 => {
+                self.shield += 25.;
+                self.bounces = 2;
+                self.barrier = 10.;
+                self.fx(Cue::Barrier, vec2(159., 488.), vec2(221., 488.))
+            }
+            1 => {
+                for j in 0..self.enemies.len() {
+                    if self.enemies[j].alive() {
+                        self.interrupt(j);
+                        self.enemies[j].damage(18.);
+                        self.enemies[j].vulnerable = 4.;
+                    }
                 }
-                self.multiball = true;
-                self.metrics.multiballs += 1;
-                self.emit("Multi", LOCK, Some(CAMP));
+                self.fx(Cue::Monowire, vec2(27., 190.), vec2(357., 190.));
+                if self.has(Daemon::MonowireRelay) {
+                    self.pips[2] = (self.pips[2] + 1).min(2)
+                }
+            }
+            2 => {
+                if let Some(e) = self.enemies.iter().filter(|e| e.alive()).max_by_key(|e| {
+                    self.enemies
+                        .iter()
+                        .filter(|other| other.alive() && (e.p - other.p).len() < 80.)
+                        .count()
+                }) {
+                    let p = e.p;
+                    self.barrage = Some((p, 0.18));
+                    self.fx(Cue::Crosshair, p, p)
+                }
+            }
+            _ => {
+                if let Some(e) = self
+                    .enemies
+                    .iter_mut()
+                    .filter(|e| e.alive())
+                    .max_by(|a, b| a.hp.total_cmp(&b.hp))
+                {
+                    let p = e.p;
+                    e.damage(58.);
+                    self.fx(Cue::Slash, p - vec2(35., 35.), p + vec2(35., 35.));
+                    self.hitstop = 0.045;
+                    self.dash_charge = (self.dash_charge + 0.55).min(2.)
+                }
             }
         }
-    }
-    fn cabinet_hit(&mut self, bay: usize, at: Vec2) {
-        self.flash[bay] = 14;
-        self.contacts[bay] = at;
-        self.emit(["Pop", "Ramp", "Drop", "Sling"][bay], at, None);
-        self.post_hits += 1;
-        if self.post_hits >= 6 {
-            self.post_hits = 0;
-            if !self.has(Daemon::NoSafetyOverdrive) {
-                self.post_timer = POST_TICKS;
-            }
-        }
-    }
-    fn drain(&mut self, b: Ball) {
-        if b.support {
-            return;
-        }
-        self.round.impact(screen_x(b.p.x));
-        self.round.phase = BattlePhase::Resolution;
-        self.round.multiplier =
-            self.orbital_multiplier()
-                .max(if self.stack_frames > 0 { 3. } else { 1. });
-        self.round.heavy = b.core == CoreType::GorillaHeavy;
-        self.metrics.rounds += 1;
-        self.metrics.drains += 1;
-        self.emit("Drain", b.p, None);
     }
 }
-
 #[cfg(test)]
 #[path = "game_tests.rs"]
 mod tests;
+
 #[cfg(test)]
-#[path = "game_tests_v3.rs"]
-mod tests_v3;
-
-pub const BRIDGE_SCALE: f32 = 672. / (OUTPOST - CAMP);
-
-pub fn deployment_x(x: f32) -> f32 {
-    (CAMP + (screen_x(x) - 24.) / BRIDGE_SCALE).clamp(CAMP, OUTPOST)
-}
-pub fn screen_y(y: f32) -> f32 {
-    74. + (y - 48.) * 1.25
-}
-
-pub fn screen_x(x: f32) -> f32 {
-    670. + (x - 370.) * if x > 370. { 1.14 } else { 1.8 }
-}
-pub fn field_x(x: f32) -> f32 {
-    24. + (x - CAMP) * BRIDGE_SCALE
-}
+#[path = "cyber_tests.rs"]
+mod cyber_tests;

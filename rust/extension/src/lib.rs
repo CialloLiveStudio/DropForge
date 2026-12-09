@@ -14,6 +14,8 @@ struct DropForgeBridge {
     buffer: Vec<f32>,
     ints: Vec<i32>,
     accumulator: f64,
+    aim: bool,
+    aim_axis: f32,
 
     #[init(val=Pilot::new(Strategy::Skilled,0))]
     pilot: Pilot,
@@ -31,6 +33,8 @@ impl DropForgeBridge {
     #[func]
     fn new_game(&mut self, seed: i64) {
         self.accumulator = 0.;
+        self.aim = false;
+        self.aim_axis = 0.;
 
         self.game = Game::new(seed as u64);
         self.pilot = Pilot::new(Strategy::Skilled, seed as u64);
@@ -38,6 +42,12 @@ impl DropForgeBridge {
     #[func]
     fn set_pull(&mut self, power: f32) {
         self.game.set_pull(power);
+    }
+    /// Optional second aim button and signed analog steering, sampled by step().
+    #[func]
+    fn set_dash_input(&mut self, held: bool, axis: f32) {
+        self.aim = held;
+        self.aim_axis = axis.clamp(-1., 1.);
     }
     #[func]
     fn request_manual_drop(&mut self) {
@@ -62,61 +72,37 @@ impl DropForgeBridge {
                 plunge,
                 nudge,
                 manual_drop: false,
+                aim: self.aim,
+                aim_axis: self.aim_axis,
                 drag: (drag >= 0.).then_some(drag),
             });
             for e in events {
-                if let Some(i) = [
-                    "Plunge",
-                    "Clack",
-                    "Pop",
-                    "Ramp",
-                    "Orbit",
-                    "Barrage",
-                    "Multi",
-                    "Drain",
-                    "Skill",
-                    "Sling",
-                    "Charge",
-                    "Pulse",
-                    "Drop",
-                    "BoostEjector",
-                    "Spinner",
-                    "Kickback",
-                    "Alarm",
-                    "Shock",
-                    "MeteorImpact",
-                    "Chevron",
-                    "Surge",
-                    "BallReady",
-                    "Defuse",
-                    "Unlock",
-                    "IceGlitch",
-                    "Cannon",
-                    "Overclock",
-                    "UltImpact",
-                    "Revive",
-                ]
-                .iter()
-                .position(|&k| k == e.kind)
-                {
-                    cues |= 2 << i;
-                }
+                // The low bit indicates a completed tick; retain the established sound bits.
+                let bit = match e.kind {
+                    Cue::Plunge => 1,
+                    Cue::Clack => 2,
+                    Cue::Pop => 3,
+                    Cue::Ramp => 4,
+                    Cue::Orbit => 5,
+                    Cue::Barrage => 6,
+                    Cue::Drain => 8,
+                    Cue::Drop => 13,
+                    Cue::Cannon => 26,
+                    _ => continue,
+                };
+                cues |= 1 << bit;
             }
-        }
-        if cues != 0 {
-            self.game.ammo_reload_just_triggered = cues & (2 << 21) != 0;
         }
         cues
     }
-    /// Staging exhibit for the manual showcase. Use normal movement and separation
-    /// to settle the four squads before starting the first flag.
+    /// Start a deterministic first-flag preview.
     #[func]
     fn showcase_formation(&mut self) {
-        self.game.showcase_scene(0);
+        self.new_game(0);
     }
     #[func]
     fn showcase_scene(&mut self, scene: i32) {
-        self.game.showcase_scene(scene as u8);
+        self.new_game(scene as i64);
     }
     #[func]
     fn casual_replay(&mut self, seed: i64) {
@@ -132,6 +118,16 @@ impl DropForgeBridge {
         let input = self.pilot.input(&self.game);
 
         self.game.step(input);
+    }
+    #[func]
+    fn enemies(&mut self) -> PackedFloat32Array {
+        self.game.pack_enemies(&mut self.buffer);
+        PackedFloat32Array::from(self.buffer.as_slice())
+    }
+    #[func]
+    fn spatial_events(&mut self) -> PackedFloat32Array {
+        self.game.pack_events(&mut self.buffer);
+        PackedFloat32Array::from(self.buffer.as_slice())
     }
     #[func]
     fn round_snapshot(&mut self) -> PackedFloat32Array {
@@ -153,7 +149,7 @@ impl DropForgeBridge {
         self.game.pack_cyber_field(&mut self.buffer);
         PackedFloat32Array::from(self.buffer.as_slice())
     }
-    /// Parallel to options(): IDs 0..7 equip a daemon, 8..11 expand the core cycle.
+    /// Three distinct daemon IDs in selection order.
     #[func]
     fn cyber_rewards(&self) -> PackedInt32Array {
         self.game.rewards.iter().map(|r| r.id()).collect()
@@ -168,17 +164,20 @@ impl DropForgeBridge {
     }
     /// Paired endpoints for the fixed rails. Separate from the stable fixture layout.
     #[func]
-    fn rail_segments(&self) -> PackedVector2Array {
+    fn rail_segments(&self) -> PackedFloat32Array {
         WALLS
             .iter()
             .chain(INLANE_GUIDES)
             .chain(SPLITTER)
-            .copied()
-            .flat_map(|(a, b)| [a, b])
-            .map(|p| Vector2::new(p.x, p.y))
+            .flat_map(|&(a, b)| [screen(a), screen(b)])
+            .flat_map(|p| [p.x, p.y])
             .collect()
     }
 
+    #[func]
+    fn playfield_layout(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(LAYOUT.as_slice())
+    }
     #[func]
     fn table_geometry(&self) -> PackedFloat32Array {
         // One-time schema: seven fixtures, three bumper and three lamp centers, three targets,
@@ -192,13 +191,21 @@ impl DropForgeBridge {
             .chain(CHEVRONS)
             .chain(SLINGS.into_iter().flatten())
         {
+            let p = screen(p);
             data.extend([p.x, p.y]);
         }
-        data.extend([RADIUS, POD_MOUTH, GATE_ARM[1], GATE_ARM[2]]);
+        data.extend([RADIUS * 1.8, POD_MOUTH * 1.8, GATE_ARM[1], GATE_ARM[2]]);
         for p in [SWIVEL, CRYSTALS[0], CRYSTALS[1]] {
+            let p = screen(p);
             data.extend([p.x, p.y]);
         }
-        data.extend(Module::ALL.map(|m| m.class() as u8 as f32));
+        for p in [vec2(159., 488.), vec2(221., 488.), ORBIT, FEED]
+            .into_iter()
+            .chain(PIVOTS)
+        {
+            let p = screen(p);
+            data.extend([p.x, p.y]);
+        }
         PackedFloat32Array::from(data.as_slice())
     }
 }

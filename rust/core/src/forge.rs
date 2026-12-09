@@ -1,4 +1,4 @@
-use crate::{CoreType, IceKind};
+use crate::{CoreType, ICE_PORTS, ICE_RADIUS, IceKind};
 use serde::Serialize;
 use std::ops::{Add, Mul, Sub};
 
@@ -43,17 +43,37 @@ impl Vec2 {
     fn perp(self) -> Self {
         vec2(-self.y, self.x)
     }
-    fn unit(self) -> Self {
+    pub fn unit(self) -> Self {
         self * (1.0 / self.len().max(1e-8))
     }
 }
 
-// All collision and display geometry uses the same logical pixel coordinates.
+/// Width, height, arena top/bottom, enemy zone top/bottom and control zone top.
+pub const LAYOUT: [f32; 7] = [720., 1040., 76., 976., 130., 620., 620.];
+/// The arched roof uses the top 130 pixels. Table hardware and the lower cabinet
+/// share one isotropic scale so circles, bat angles and drain widths match the solver.
+pub fn screen_y_scale(y: f32) -> f32 {
+    if y < 80. { 4.05 } else { 1.8 }
+}
+pub fn screen(p: Vec2) -> Vec2 {
+    vec2(
+        (p.x - 11.) * 1.8,
+        if p.y < 80. {
+            LAYOUT[2] + (p.y - 48.) * screen_y_scale(p.y)
+        } else {
+            LAYOUT[3] + (p.y - 508.) * 1.8
+        },
+    )
+}
+
+/// Endpoints of the apron opening. Rail thickness leaves 2.5 ball diameters clear.
+pub const DRAIN_LEFT: f32 = 174.875;
+pub const DRAIN_RIGHT: f32 = 205.125;
 pub const WALLS: &[(Vec2, Vec2)] = &[
-    (vec2(17., 510.), vec2(17., 286.)),
+    (vec2(17., 508.), vec2(17., 286.)),
     (vec2(17., 286.), vec2(29., 252.)),
     (vec2(29., 252.), vec2(25., 168.)),
-    (vec2(405., 124.), vec2(405., 510.)),
+    (vec2(405., 124.), vec2(405., 508.)),
     (vec2(25., 168.), vec2(43., 86.)),
     (vec2(43., 86.), vec2(104., 48.)),
     (vec2(104., 48.), vec2(294., 48.)),
@@ -62,7 +82,11 @@ pub const WALLS: &[(Vec2, Vec2)] = &[
     (vec2(370., 56.), vec2(392., 76.)),
     (vec2(392., 76.), vec2(405., 105.)),
     (vec2(405., 105.), vec2(405., 124.)),
-    (vec2(370., 135.), vec2(370., 510.)),
+    (vec2(370., 135.), vec2(370., 508.)),
+    (vec2(370., 489.), vec2(405., 489.)),
+    // Sloped apron feeds both missed inlanes into the one physical drain.
+    (vec2(17., 484.), vec2(DRAIN_LEFT, 506.)),
+    (vec2(DRAIN_RIGHT, 506.), vec2(370., 484.)),
 ];
 pub const INLANE_GUIDES: &[(Vec2, Vec2)] = &[
     (vec2(36., 414.), vec2(103., 449.)),
@@ -78,7 +102,7 @@ pub const SLINGS: [[Vec2; 3]; 2] = [
     [vec2(46., 346.), vec2(62., 390.), vec2(92., 405.)],
     [vec2(338., 346.), vec2(325., 390.), vec2(293., 405.)],
 ];
-pub const POPS: [Vec2; 3] = [vec2(161., 168.), vec2(219., 168.), vec2(190., 218.)];
+pub const POPS: [Vec2; 3] = [vec2(153., 122.), vec2(211., 122.), vec2(182., 172.)];
 pub const LANES: [Vec2; 3] = [vec2(139., 100.), vec2(193., 100.), vec2(247., 100.)];
 pub const DROPS: [Vec2; 3] = [vec2(239., 270.), vec2(261., 257.), vec2(283., 244.)];
 pub const SWIVEL: Vec2 = vec2(94., 188.);
@@ -95,7 +119,7 @@ pub fn gate_tip(open: f32) -> Vec2 {
     let angle = GATE_ARM[1] + open * GATE_ARM[2];
     HINGE + vec2(-angle.cos(), angle.sin()) * GATE_ARM[0]
 }
-pub const POD: Vec2 = vec2(265., 137.);
+pub const POD: Vec2 = vec2(85., 123.);
 pub const POD_MOUTH: f32 = 20.;
 pub const TRAUMA: Vec2 = vec2(190., 123.);
 pub const POST_TICKS: u16 = 330;
@@ -197,7 +221,7 @@ pub enum Hit {
     Trauma,
     Eject,
     SwivelFire,
-    Ice(IceKind),
+    Ice(usize),
     FlipperTouch,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
@@ -206,6 +230,8 @@ pub struct Input {
     pub right: bool,
     pub plunge: bool,
     pub manual_drop: bool,
+    pub aim: bool,
+    pub aim_axis: f32,
     pub nudge: bool,
     pub drag: Option<f32>,
 }
@@ -214,6 +240,8 @@ pub struct Ball {
     pub core: CoreType,
     /// Free timed balls operate toys but cannot be spent as launch ammunition.
     pub support: bool,
+    pub dashing: bool,
+    pub enemy_contacts: u8,
     pub toy_hits: u8,
     pub streak: u8,
     eject_cooldown: u16,
@@ -255,6 +283,8 @@ impl Ball {
             id,
             core: CoreType::NanoSplit,
             support: false,
+            dashing: false,
+            enemy_contacts: 0,
             toy_hits: 0,
             streak: 0,
             eject_cooldown: 0,
@@ -298,7 +328,7 @@ impl Ball {
             _ => 4,
         }
     }
-    fn in_plunger_lane(&self) -> bool {
+    pub fn in_plunger_lane(&self) -> bool {
         let [left, right] = GATE;
         let across = (self.p.x - left.x) / (right.x - left.x);
         across >= 0. && self.p.y >= left.y + across * (right.y - left.y)
@@ -504,8 +534,11 @@ impl Ball {
         self.vel.y += GRAVITY * self.gravity() * DT;
         let ball_radius = self.radius();
         let ghost = self.core == CoreType::BlackwallGhost;
-        if self.ice_mask & IceKind::EmGravityWell.bit() != 0 {
-            let pull = IceKind::EmGravityWell.center() - self.p;
+        for (slot, (kind, p)) in ICE_PORTS.into_iter().enumerate() {
+            if kind != IceKind::EmGravityWell || self.ice_mask & (1 << slot) == 0 {
+                continue;
+            }
+            let pull = p - self.p;
             let distance = pull.len();
             if distance < 102. {
                 let pulse = 1. + 0.3 * (f32::from(self.swivel_clock) * 0.04).sin();
@@ -565,19 +598,12 @@ impl Ball {
                 }
             }
             if !ghost {
-                for node in IceKind::ALL {
-                    if (self.p - node.center()).len() > node.radius() + 1. {
+                for (node, (_, p)) in ICE_PORTS.into_iter().enumerate() {
+                    if (self.p - p).len() > ICE_RADIUS + 1. {
                         self.overlap &= !(64 << node as u8);
                     }
-                    if self.ice_mask & node.bit() != 0 {
-                        best.segment(
-                            self.p,
-                            motion,
-                            node.center(),
-                            node.center(),
-                            node.radius(),
-                            Surface::Ice(node),
-                        );
+                    if self.ice_mask & (1 << node) != 0 {
+                        best.segment(self.p, motion, p, p, ICE_RADIUS, Surface::Ice(node));
                     }
                 }
                 for (i, &p) in POPS.iter().enumerate() {
@@ -637,14 +663,9 @@ impl Ball {
                         entered(8 << i, at, ball_radius + 7., Hit::Drop(i));
                     }
                 }
-                for node in IceKind::ALL {
-                    if self.ice_mask & node.bit() != 0 {
-                        entered(
-                            64 << node as u8,
-                            node.center(),
-                            node.radius(),
-                            Hit::Ice(node),
-                        );
+                for (node, (_, p)) in ICE_PORTS.into_iter().enumerate() {
+                    if self.ice_mask & (1 << node) != 0 {
+                        entered(64 << node as u8, p, ICE_RADIUS, Hit::Ice(node));
                     }
                 }
             }
@@ -661,22 +682,24 @@ impl Ball {
                     hits.push(Hit::Lane(i, false));
                 }
             }
-            if distance_to_segment(SWIVEL, prev, self.p).len() <= 13. {
+            if !self.dashing && distance_to_segment(SWIVEL, prev, self.p).len() <= 13. {
                 self.p = SWIVEL;
                 self.vel = Vec2::default();
                 self.track(Mode::Swivel);
                 break;
             }
             if self.trauma_active
-                && self.overlap & 512 == 0
+                && self.overlap & 1024 == 0
                 && distance_to_segment(TRAUMA, prev, self.p).len() <= ball_radius + 10.
             {
-                self.overlap |= 512;
+                self.overlap |= 1024;
                 hits.push(Hit::Trauma);
             } else if (self.p - TRAUMA).len() > ball_radius + 11. {
-                self.overlap &= !512;
+                self.overlap &= !1024;
             }
-            if self.eject_cooldown == 0 && distance_to_segment(POD, prev, self.p).len() <= POD_MOUTH
+            if !self.dashing
+                && self.eject_cooldown == 0
+                && distance_to_segment(POD, prev, self.p).len() <= POD_MOUTH
             {
                 self.p = POD;
                 self.vel = Vec2::default();
@@ -684,7 +707,7 @@ impl Ball {
                 hits.push(Hit::Boost);
                 break;
             }
-            if distance_to_segment(SAUCER, prev, self.p).len() < 13. {
+            if !self.dashing && distance_to_segment(SAUCER, prev, self.p).len() < 13. {
                 self.p = SAUCER;
                 self.vel = Vec2::default();
                 self.track(Mode::Saucer);
@@ -697,22 +720,24 @@ impl Ball {
             }
             if crosses(prev, self.p, SPINNER, 21., true) && self.vel.y < -180. {
                 hits.push(Hit::Spinner(self.vel.len()));
-                self.track(Mode::LeftOrbit);
+                if !self.dashing {
+                    self.track(Mode::LeftOrbit);
+                }
                 break;
             }
             // The rail lip is pitched toward an early left shot. Cross its front face.
             let lip_y = |p: Vec2| vec2(p.x, p.y + (p.x - RAMP.x) * 3. / 14.);
-            if self.ice_mask & IceKind::RampIceLock.bit() == 0
-                && crosses(lip_y(prev), lip_y(self.p), RAMP, 14., true)
+            if crosses(lip_y(prev), lip_y(self.p), RAMP, 14., true)
                 && self.vel.y < -250.
                 && self.vel.x <= -0.18 * self.vel.y
             {
-                self.track(Mode::Ramp);
+                if !self.dashing {
+                    self.track(Mode::Ramp);
+                }
                 hits.push(Hit::Ramp);
                 break;
             }
-            if self.ice_mask & IceKind::RampIceLock.bit() == 0
-                && self.hardware[1] != 0
+            if self.hardware[1] != 0
                 && self.vel.y >= -480.
                 && self.hit_delay == 0
                 && distance_to_segment(RAMP, prev, self.p).len() < 18.
@@ -860,7 +885,7 @@ impl Ball {
                         surface_v = best.normal * 105.;
                     }
                 }
-                Surface::Diverter if self.approaching_gate => {
+                Surface::Diverter if !self.dashing && self.approaching_gate => {
                     if lock_lit {
                         self.track(Mode::Divert);
                         hits.push(Hit::Lock);
@@ -927,7 +952,7 @@ pub fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
 }
 #[derive(Clone, Copy)]
 enum Surface {
-    Ice(IceKind),
+    Ice(usize),
     Guide,
     Post,
     Diverter,
