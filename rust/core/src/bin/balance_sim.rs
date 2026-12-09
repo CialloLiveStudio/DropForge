@@ -6,14 +6,14 @@ fn main() {
         .unwrap_or(128u32);
     assert!(count > 0);
     println!(
-        "Strategy                 Seeds   Win %   Mean HP  Orbital Hits  Crystals Broken  Bank Clears   Heroes   Hero Ults  Avg Frame(ms)  Softlocks"
+        "Strategy                 Seeds   Win %   Mean HP  Orbital Hits  Crystals Broken  Bank Clears   Heroes   Hero Ults    Cores  Daemons  Overclocks  ICE Cleared  Stacks  Avg Frame(ms)  Softlocks"
     );
     let mut warnings = 0;
     for (strategy, name) in [
         (Strategy::NoFlipper, "No-Flipper"),
         (Strategy::BlindSpam, "Blind-Spam"),
         (Strategy::CasualHuman, "Casual-Human"),
-        (Strategy::Skilled, "Skilled-Pinball-V20"),
+        (Strategy::Skilled, "Skilled-Pinball-V30"),
     ] {
         let workers = (std::thread::available_parallelism().map_or(1, |n| n.get()) as u32)
             .min(count)
@@ -26,7 +26,7 @@ fn main() {
                 .map(|thread| thread.join().unwrap())
                 .collect::<Vec<_>>()
         });
-        let mut total = [0.; 7];
+        let mut total = [0.; 12];
         let mut frames = 0;
         let mut duration = std::time::Duration::ZERO;
         let mut softlocks = 0;
@@ -38,9 +38,22 @@ fn main() {
             duration += time;
             softlocks += locks;
         }
-        let [wins, hp, strikes, crystals, banks, heroes, casts] = total.map(|n| n / count as f64);
+        let [
+            wins,
+            hp,
+            strikes,
+            crystals,
+            banks,
+            heroes,
+            casts,
+            cores,
+            daemons,
+            overclocks,
+            ice,
+            stacks,
+        ] = total.map(|n| n / count as f64);
         println!(
-            "{name:24} {count:4} {wins:6.1}% {hp:8.2} {strikes:12.2} {crystals:15.2} {banks:12.2} {heroes:8.2} {casts:11.2} {:14.5} {softlocks:10}",
+            "{name:24} {count:4} {wins:6.1}% {hp:8.2} {strikes:12.2} {crystals:15.2} {banks:12.2} {heroes:8.2} {casts:11.2} {cores:8.2} {daemons:8.2} {overclocks:10.2} {ice:12.2} {stacks:7.2} {:14.5} {softlocks:10}",
             duration.as_secs_f64() * 1000. / frames as f64
         );
         let pass = match strategy {
@@ -64,12 +77,13 @@ fn simulate(
     count: u32,
     worker: u32,
     workers: u32,
-) -> ([f64; 7], std::time::Duration, u64, u32) {
-    let mut total = [0.; 7];
+) -> ([f64; 12], std::time::Duration, u64, u32) {
+    let mut total = [0.; 12];
     let mut softlocks = 0;
     let mut frames = 0u64;
     let mut duration = std::time::Duration::ZERO;
     let mut buf = Vec::new();
+    let mut ints = Vec::new();
     for seed in (worker..count).step_by(workers as usize) {
         let mut game = Game::new(seed as u64);
         let mut pilot = Pilot::new(strategy, seed as u64);
@@ -84,6 +98,8 @@ fn simulate(
                     let now = std::time::Instant::now();
                     game.step(input);
                     game.pack(&mut buf);
+                    game.pack_cyber_state(&mut ints);
+                    game.pack_cyber_field(&mut buf);
                     duration += now.elapsed();
                     frames += 1;
                     if game.balls.is_empty() && game.magazine.is_empty() && game.reload == 0 {
@@ -126,6 +142,11 @@ fn simulate(
             m.banks as f64,
             m.heroes as f64,
             game.battle.casts as f64,
+            m.cores as f64,
+            m.daemons as f64,
+            m.overclocks as f64,
+            m.ice_cleared as f64,
+            m.stacks as f64,
         ]) {
             *sum += n;
         }

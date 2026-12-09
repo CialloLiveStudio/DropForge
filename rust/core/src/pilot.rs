@@ -82,7 +82,11 @@ impl Pilot {
             }
             Strategy::Skilled => {
                 let previous = self.input;
-                self.input.manual_drop = !previous.manual_drop && g.manual_candidate().is_some();
+                self.input.manual_drop = !previous.manual_drop
+                    && g.manual_candidate().is_some_and(|i| {
+                        let b = &g.balls[i];
+                        b.pips == 5 || b.p.y > 400. || g.battle.danger
+                    });
                 self.input.nudge = false;
                 for b in g.balls.iter().filter(|b| b.mode == Mode::Free) {
                     for (i, p) in PIVOTS.iter().enumerate() {
@@ -150,6 +154,7 @@ impl Pilot {
                 let x = deployment_x(b.p.x);
                 let danger = g.battle.danger && (x - g.battle.frontline()).abs() < 100.;
                 danger
+                    || b.pips == 5 && (x - g.battle.frontline()).abs() < 135.
                     || b.field_ticks > 240 * 12
                         && (b.p.y > 370. || (x - g.battle.frontline()).abs() < 72.)
             });
@@ -264,7 +269,8 @@ fn plan(g: &Game, b: &Ball, index: usize) -> u8 {
                         }
                         Hit::SaucerReward => 35.,
                         Hit::Spinner(_) => 50.,
-                        Hit::Chevron(i) if g.spotlight & (1 << i) != 0 => 45.,
+                        Hit::Ice(_) => 85.,
+                        Hit::Chevron(i) if g.lit_lanes() & (1 << i) != 0 => 45.,
                         Hit::Meteor => 160.,
                         Hit::Lock => 90.,
                         Hit::Pop(_) => 3.,

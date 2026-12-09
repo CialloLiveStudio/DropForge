@@ -55,4 +55,4 @@ func pose(i:int,kind:int,foot:Vector2,ally:bool,state:int,phase:float,hero:bool)
 	accent.position=Vector2(side*(0.26 if ally else -0.26),-side*0.43)
 	accent.flip_h=not ally
 	accent.scale=Vector2.ONE*side*(0.52 if state==3 else 0.13+0.09*phase)/accent.texture.get_width()
-	accent.modulate=Color(1,0.88,0.52,1) if ally else Color(1,0.4,0.32,1)
+	accent.modulate=Color("#FCEE0A") if ally else Color("#FF0055")

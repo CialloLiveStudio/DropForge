@@ -180,7 +180,11 @@ impl Game {
         out.extend([
             card.map_or(self.modules.0[0].class(), |b| b.class) as u8 as f32,
             card.map_or(0, |b| b.pips) as f32,
-            self.battle.crystal_mask() as f32,
+            if self.wave == 1 {
+                self.battle.crystal_mask() as f32
+            } else {
+                0.
+            },
             swivel_angle(pivot.map_or((self.frame.wrapping_mul(4)) as u16, |b| b.swivel_clock)),
             pivot.is_some() as u8 as f32,
         ]);
@@ -229,7 +233,7 @@ impl Game {
             ]);
         }
         out.extend([
-            self.spotlight as f32,
+            self.lit_lanes() as f32,
             self.metrics.chevrons as f32,
             self.metrics.surges as f32,
             self.surge_age_left as f32,
@@ -249,5 +253,98 @@ impl Game {
                 .enumerate()
                 .fold(0, |mask, (j, &v)| mask | ((v as u8) << j)) as f32,
         ]);
+    }
+}
+
+impl Game {
+    /// V3 integer layout: current core, next three, equipped mask, main gauge,
+    /// safe-ready, cyberpsychosis (4+), critical (5), burnout frames, frenzy frames,
+    /// stacked frames remaining, lit lane mask, cycle length, then the full launch cycle.
+    /// Then ball count and (id, core, rainbow, support, remaining 240Hz ticks, gauge,
+    /// split progress, voltage streak) per ball. Then unit/arrival count and
+    /// (id, armor-break frames, heavy landing, critical landing) in snapshot order,
+    /// followed by counts of paid cores, daemons, overclocks, breaches and stacks.
+    /// All timers except ball lifetimes use 60Hz game frames.
+    pub fn pack_cyber_state(&self, out: &mut Vec<i32>) {
+        out.clear();
+        let main = self.card_ball().map(|i| &self.balls[i]);
+        let current = main.map_or(self.core_queue[0], |b| b.core);
+        let first_next = usize::from(main.is_none_or(|b| b.mode == Mode::Ready));
+        let gauge = main.map_or(0, |b| b.pips);
+        out.push(current as i32);
+        out.extend(
+            self.core_queue
+                .iter()
+                .cycle()
+                .skip(first_next)
+                .take(3)
+                .map(|c| *c as i32),
+        );
+        out.extend([
+            i32::from(self.daemons),
+            i32::from(gauge),
+            i32::from(gauge == 3),
+            i32::from(gauge >= 4),
+            i32::from(gauge == 5),
+            i32::from(self.burnout_frames),
+            i32::from(self.frenzy_frames),
+            i32::from(self.stack_frames),
+            i32::from(self.lit_lanes()),
+            self.core_queue.len() as i32,
+        ]);
+        out.extend(self.core_queue.iter().map(|c| *c as i32));
+        out.push(self.balls.len() as i32);
+        for b in &self.balls {
+            out.extend([
+                b.id as i32,
+                b.core as i32,
+                i32::from(b.core == CoreType::Sandevistan),
+                i32::from(b.support),
+                i32::from(b.shadow),
+                i32::from(b.pips),
+                i32::from(b.toy_hits),
+                i32::from(b.streak),
+            ]);
+        }
+        out.push((self.battle.units.len() + self.battle.arrivals.len()) as i32);
+        for u in self.battle.units.iter().chain(&self.battle.arrivals) {
+            out.extend([
+                u.id as i32,
+                i32::from(u.armor_break),
+                i32::from(u.heavy_landing),
+                i32::from(u.critical_arrival),
+            ]);
+        }
+        let m = &self.metrics;
+        out.extend([m.cores, m.daemons, m.overclocks, m.ice_cleared, m.stacks].map(|v| v as i32));
+    }
+
+    /// V3 geometry in cabinet pixels: ICE count, (kind,x,y,frames_left,hp) per node,
+    /// then arc count, (ball_id,from_x,from_y,to_x,to_y,age_frames,kind) per arc (0 Blackwall, 1 ArcJump).
+    pub fn pack_cyber_field(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.push(self.ice.iter().flatten().count() as f32);
+        for n in self.ice.iter().flatten() {
+            let p = n.kind.center();
+            out.extend([
+                n.kind as u8 as f32,
+                screen_x(p.x),
+                screen_y(p.y),
+                f32::from(n.frames_left),
+                f32::from(n.hp),
+            ]);
+        }
+        out.push(self.arcs.len() as f32);
+        for a in &self.arcs {
+            out.extend([
+                a.ball as f32,
+                screen_x(a.from.x),
+                screen_y(a.from.y),
+                screen_x(a.to.x),
+                screen_y(a.to.y),
+                f32::from(a.age),
+                a.kind as u8 as f32,
+            ]);
+        }
     }
 }

@@ -4,9 +4,9 @@ var badges:Array[Sprite2D]=[]
 var labels:Array[Label]=[]
 
 func _ready()->void:
-	sprite("playfield_art_hd",Vector2(360,364),Vector2(640,584),self)
+	sprite("playfield_edgerunner_hd",Vector2(360,364),Vector2(640,584),self)
 	# Map the painted deck into the three FFI ground lanes at 935, 946 and 957.
-	var bridge:=tex("bridge_bg_hd")
+	var bridge:=tex("bridge_nightcity_hd")
 	var source:=[0.,172.,225.,308.]
 	var dest:=[692.,925.,967.,1000.]
 	for i in 3:
@@ -18,10 +18,18 @@ func _ready()->void:
 		strip.position.y=dest[i]
 		strip.scale.y=(dest[i+1]-dest[i])/strip.region_rect.size.y
 		add_child(strip)
-	sprite("cabinet_frame_hd",Vector2(360,520),Vector2(720,1040),self)
+	var rain:=ColorRect.new()
+	rain.position=Vector2(0,692)
+	rain.size=Vector2(720,308)
+	rain.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var wet:=ShaderMaterial.new()
+	wet.shader=preload("res://shaders/cyber_rain.gdshader")
+	rain.material=wet
+	add_child(rain)
+	sprite("cabinet_frame_cyber_hd",Vector2(360,520),Vector2(720,1040),self)
 	# Use a narrow strip of painted brass along the simulation's collision rails.
 	var rail_texture:=AtlasTexture.new()
-	rail_texture.atlas=tex("prop_flipper")
+	rail_texture.atlas=tex("prop_flipper_cyber")
 	rail_texture.region=Rect2(104,29,52,12)
 	rail_texture.filter_clip=true
 	var endpoints:PackedVector2Array=host.bridge.rail_segments()

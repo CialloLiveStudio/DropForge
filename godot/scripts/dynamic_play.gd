@@ -1,6 +1,9 @@
 extends "res://scripts/forge_art.gd"
 
 var pool:=preload("res://scripts/animated_unit_pool.gd").new()
+var trail:=preload("res://scripts/sandevistan_trail.gd").new()
+var breach_frame:=[-100,-100]
+var last_whoosh:=-60
 var registry=pool.registry
 var units:Array[AnimatedSprite2D]=pool.units
 var bumpers:Array[Sprite2D]=[]
@@ -10,6 +13,7 @@ var shadow:=GradientTexture2D.new()
 var fragments:=Node2D.new()
 
 func _ready()->void:
+	add_child(trail)
 	add_child(pool)
 	add_child(fragments)
 	fragments.z_index=4
@@ -30,6 +34,7 @@ func unit_details(s:PackedFloat32Array)->int:
 
 func update_effects()->void:
 	var s:PackedFloat32Array=host.data
+	var sample_trail:=trail.sample(int(s[0]))
 	var seen:Dictionary={}
 	for i in int(s[11]):
 		var j:=17+9*i
@@ -37,6 +42,15 @@ func update_effects()->void:
 		var pos:=Vector2(s[j+1],s[j+2])
 		var tail:PackedVector2Array=tails.get(id,PackedVector2Array())
 		if tail.size()>0 and tail[-1].distance_to(pos)>45:tail.clear()
+		if sample_trail and tail.size()>0:
+			var core:int=host.ball_core(i)
+			var speed:=pos.distance_to(tail[-1])
+			if speed>(2.0 if core==0 or host.cyber[10]>0 else 7.0):
+				var image:=tex(CORES[core])
+				trail.emit(image,tail[-1],ball_size()/image.get_size())
+				if core==0 and s[0]-last_whoosh>=42:
+					last_whoosh=int(s[0])
+					host.audio.play_cue("Sandy")
 		tail.append(pos)
 		if tail.size()>6:tail.remove_at(0)
 		seen[id]=tail
@@ -66,6 +80,36 @@ func update_effects()->void:
 		var progress:=(1-s[z+5]/s[z+6])*(path.size()-1)
 		var segment:=mini(int(progress),path.size()-2)
 		units[int(s[z+7])].position=path[segment].lerp(path[segment+1],fmod(progress,1))
+
+	for k in int(s[tail+3]):
+		var zone:=tail+4+k*8
+		var caster:=int(s[zone+7])
+		var casting:=int(s[zone])==1 or s[zone+6]-s[zone+5]<14
+		if sample_trail and casting and caster>=0 and caster<count:
+			var body:=units[caster]
+			var image:=body.sprite_frames.get_frame_texture(body.animation,body.frame)
+			var center:=body.position+((body.offset+image.get_size()/2)*body.scale).rotated(body.rotation)
+			trail.emit(image,center,body.scale,body.rotation)
+
+func ball_size()->Vector2:
+	return float(host.table.ball_radius)*2*Vector2(1.8,1.25)+Vector2(8,8)
+
+func draw_ice()->void:
+	var f:PackedFloat32Array=host.field
+	for i in int(f[0]):
+		var j:=1+i*5
+		var kind:=int(f[j])
+		var p:=Vector2(f[j+1],f[j+2])
+		prop(ICE[kind],p,Vector2(61,53) if kind==1 else Vector2(44,44))
+		if kind==0:
+			draw_arc(p,24,-PI/2,-PI/2+TAU*f[j+3]/300,40,RED,3)
+			label(p.x-15,p.y-29,"%.1fs"%(f[j+3]/60),12,PAPER)
+		elif kind==2:
+			draw_arc(p,26+5*sin(host.data[0]*0.12),0,TAU,32,MINT,2)
+	var arcs:=1+5*int(f[0])
+	for i in int(f[arcs]):
+		var j:=arcs+1+i*7
+		draw_line(Vector2(f[j+1],f[j+2]),Vector2(f[j+3],f[j+4]),RED if f[j+6]==0 else MINT,2)
 
 func death_key(s:PackedFloat32Array,j:int)->Vector3:
 	return Vector3(s[0]-s[j+4],s[j+1],s[j+3])
@@ -115,9 +159,9 @@ func _draw()->void:
 		var axis:=Vector2(s[j+2],s[j+3])-pivot
 		var across:=axis.normalized().orthogonal()*(1 if i==0 else -1)
 		draw_set_transform_matrix(Transform2D(axis/203.,across*0.29,pivot+Vector2(1,4)))
-		draw_texture(tex("prop_flipper"),Vector2(-44,-48),Color(0,0,0,0.35))
+		draw_texture(tex("prop_flipper_cyber"),Vector2(-44,-48),Color(0,0,0,0.35))
 		draw_set_transform_matrix(Transform2D(axis/203.,across*0.29,pivot))
-		draw_texture(tex("prop_flipper"),Vector2(-44,-48))
+		draw_texture(tex("prop_flipper_cyber"),Vector2(-44,-48))
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	for i in 3:
 		var p:Vector2=host.lane_points[i]
@@ -158,14 +202,15 @@ func _draw()->void:
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	var angle:=float(host.table.arm.x)+s[c+2]*float(host.table.arm.y)
 	draw_set_transform(point(host.table.hinge),Vector2(-cos(angle)*1.8,sin(angle)*1.25).angle(),Vector2.ONE)
-	draw_texture_rect(tex("prop_flipper"),Rect2(-6,-5,38,11),false)
+	draw_texture_rect(tex("prop_flipper_cyber"),Rect2(-6,-5,38,11),false)
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	prop("prop_bumper_idle",point(host.table.post),Vector2(21,16) if s[c+3]>0 else Vector2(8,6))
 	prop("prop_drop_target",point(Vector2(32,465)),Vector2(22,17))
 	for i:int in host.table.chevrons.size():
 		var p:=point(host.table.chevrons[i])
-		var lit:=int(s[SPOTLIGHT])&(1<<i)
+		var lit:=int(host.cyber[12])&(1<<i)
 		label(p.x-9,p.y+4,"^",24,MINT if lit else BRASS)
+	draw_ice()
 	draw_triggers(s,c,bays)
 	draw_battle(s,bays,forge)
 	for i in int(s[11]):
@@ -179,8 +224,7 @@ func _draw()->void:
 		if int(s[j+7])==0:
 			soft(pos-Vector2(0,58),Vector2(21,125),MINT)
 			for k in 3:label(pos.x-5,pos.y-fmod(s[0]*0.7+k*32,96),"^",17,GOLD)
-		var size:=float(host.table.ball_radius)*2*Vector2(1.8,1.25)
-		prop("prop_ball_chrome",pos,size)
+		prop(CORES[host.ball_core(i)],pos,ball_size())
 
 func draw_battle(s:PackedFloat32Array,bays:int,forge:int)->void:
 	var j:=bays+24
@@ -226,9 +270,17 @@ func draw_battle(s:PackedFloat32Array,bays:int,forge:int)->void:
 			6:label(302,412,"BANK CLEAR",15,GOLD)
 			7:soft(Vector2(s[j+1],936).lerp(target-Vector2(0,38),t),Vector2(70,58)*(1-t*0.8),MINT)
 
+func breach(kind:int)->void:
+	breach_frame[kind]=int(host.data[0])
+
 func draw_fragments()->void:
 	var s:PackedFloat32Array=host.data
 	if s.is_empty():return
+	for kind in 2:
+		var age:=s[0]-int(breach_frame[kind])
+		if age>=0 and age<32:
+			var center:=point(host.table.crystal_left if kind==0 else host.table.ramp+Vector2(0,9))
+			draw_shards(center+Vector2(0,20),age,null,41,tex(ICE[kind]))
 	var events:=forge_offset(s)+5+6*int(s[12])
 	for i in int(s[events]):
 		var j:=events+1+5*i
@@ -241,8 +293,8 @@ func draw_fragments()->void:
 # Seven triangles tile the frame exactly. UVs stay in the source strip as
 # each piece moves and spins about its own centroid.
 const BORDER:=[Vector2(0,0),Vector2(0.56,0),Vector2(1,0),Vector2(1,0.62),Vector2(1,1),Vector2(0,1),Vector2(0,0.53)]
-func draw_shards(foot:Vector2,age:float,cell:AtlasTexture,h:float)->void:
-	var texture:=cell.atlas if cell else tex("prop_siege_crystal")
+func draw_shards(foot:Vector2,age:float,cell:AtlasTexture,h:float,prop_texture:Texture2D=null)->void:
+	var texture:=cell.atlas if cell else (prop_texture if prop_texture else tex("prop_siege_crystal"))
 	var region:=cell.region if cell else Rect2(Vector2.ZERO,texture.get_size())
 	var size:=h/0.86
 	var t:=age/60.

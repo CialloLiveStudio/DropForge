@@ -12,6 +12,7 @@ struct DropForgeBridge {
     #[init(val=Game::new(0))]
     game: Game,
     buffer: Vec<f32>,
+    ints: Vec<i32>,
     accumulator: f64,
     manual_pending: bool,
     #[init(val=Pilot::new(Strategy::Skilled,0))]
@@ -87,6 +88,12 @@ impl DropForgeBridge {
                     "Chevron",
                     "Surge",
                     "BallReady",
+                    "Defuse",
+                    "Unlock",
+                    "IceGlitch",
+                    "Cannon",
+                    "Overclock",
+                    "UltImpact",
                 ]
                 .iter()
                 .position(|&k| k == e.kind)
@@ -155,6 +162,21 @@ impl DropForgeBridge {
     fn snapshot(&mut self) -> PackedFloat32Array {
         self.game.pack(&mut self.buffer);
         PackedFloat32Array::from(self.buffer.as_slice())
+    }
+    #[func]
+    fn cyber_state(&mut self) -> PackedInt32Array {
+        self.game.pack_cyber_state(&mut self.ints);
+        PackedInt32Array::from(self.ints.as_slice())
+    }
+    #[func]
+    fn cyber_field(&mut self) -> PackedFloat32Array {
+        self.game.pack_cyber_field(&mut self.buffer);
+        PackedFloat32Array::from(self.buffer.as_slice())
+    }
+    /// Parallel to options(): IDs 0..7 equip a daemon, 8..11 expand the core cycle.
+    #[func]
+    fn cyber_rewards(&self) -> PackedInt32Array {
+        self.game.rewards.iter().map(|r| r.id()).collect()
     }
     #[func]
     fn options(&self) -> PackedInt32Array {

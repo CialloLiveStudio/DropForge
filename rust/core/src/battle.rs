@@ -99,6 +99,9 @@ pub enum DropKind {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Unit {
+    pub armor_break: u16,
+    pub heavy_landing: bool,
+    pub critical_arrival: bool,
     pub veteran_rank: u8,
     pub zone_drop: bool,
     pub moving: bool,
@@ -353,6 +356,9 @@ impl Battle {
             veteran_rank: 0,
             zone_drop: false,
             moving: false,
+            armor_break: 0,
+            heavy_landing: false,
+            critical_arrival: false,
             crystal,
             shield: 0,
             burn: 0,
@@ -453,7 +459,12 @@ impl Battle {
         for u in &mut self.units {
             if !u.ally && (u.x - center).abs() <= radius {
                 u.hit_flash = 3;
-                u.hp -= damage * if u.crystal.is_some() { 0.4 } else { 1. };
+                u.hp -= damage
+                    * if u.crystal.is_some() && u.armor_break == 0 {
+                        0.4
+                    } else {
+                        1.
+                    };
                 u.burn = u.burn.max(burn);
             }
         }
@@ -486,7 +497,24 @@ impl Battle {
         }
         impact
     }
-    pub(crate) fn orbital_strike(&mut self, kind: Impact, front: f32) {
+    pub(crate) fn detonate_logic_bomb(&mut self) {
+        let front = self
+            .units
+            .iter()
+            .filter(|u| u.ally && u.hp > 0. && u.fall == 0)
+            .map(|u| u.x)
+            .reduce(f32::max);
+        self.zones.retain(|z| z.kind != crate::Ultimate::Dome);
+        for u in self.units.iter_mut().filter(|u| u.ally) {
+            u.shield = 0;
+            if u.fall == 0 && front.is_some_and(|x| x - u.x <= 85.) {
+                u.hp *= 0.55;
+                u.stun = u.stun.max(90);
+                u.hit_flash = 5;
+            }
+        }
+    }
+    pub(crate) fn orbital_strike(&mut self, kind: Impact, front: f32, multiplier: f32) {
         let (damage, knockback, radius) = match kind {
             Impact::Mortar => (3., 2., 44.),
             Impact::Pulse => (14., 0., 30.),
@@ -501,9 +529,15 @@ impl Battle {
             } else if (u.x - front).abs() < radius {
                 // Heavy ordnance chips siege plating even on a shielded troll.
                 if kind == Impact::Heavy && u.kind == Troll {
-                    u.hp -= u.max_hp * 0.018;
+                    u.hp -= u.max_hp * 0.018 * multiplier;
                 }
-                u.hp -= damage * if u.crystal.is_some() { 0.4 } else { 1. };
+                u.hp -= damage
+                    * multiplier
+                    * if u.crystal.is_some() && u.armor_break == 0 {
+                        0.4
+                    } else {
+                        1.
+                    };
                 u.hit_flash = 4;
                 u.x = (u.x + knockback).min(OUTPOST);
             }
@@ -527,6 +561,7 @@ impl Battle {
             u.moving = false;
             u.hit_flash = u.hit_flash.saturating_sub(1);
             u.etched = u.etched.saturating_sub(1);
+            u.armor_break = u.armor_break.saturating_sub(1);
             u.slash = u.slash.saturating_sub(1);
             u.cabinet_kill = u.hp <= 0.;
         }
@@ -544,7 +579,7 @@ impl Battle {
             let scale = if k == Troll {
                 152.
             } else {
-                (1.55 + 0.24 * wave as f32) * 2.4
+                (1.55 + 0.24 * wave as f32) * 6.0
             };
             self.spawn(k, OUTPOST, scale, &Modules::default());
             // Siege crews engage defenders and expend their ram at the gate.
@@ -557,8 +592,8 @@ impl Battle {
                 ram.siege = true;
                 ram.max_hp = 2250. + 510. * wave as f32;
                 ram.hp = ram.max_hp;
-                ram.speed = 115. * 0.65;
-                ram.atk = 60.;
+                ram.speed = 145. * 0.65;
+                ram.atk = 75.;
                 ram.period = 54;
             }
             if wave <= 4 {
@@ -575,6 +610,11 @@ impl Battle {
             };
             let interval = if wave == 5 {
                 interval * 3 / 4
+            } else {
+                interval
+            };
+            let interval = if wave == 1 {
+                interval * 2 / 3
             } else {
                 interval
             };
@@ -696,7 +736,13 @@ impl Battle {
                         if drop == DropKind::Super {
                             u.frenzy = 300;
                         }
-                        self.meteor_landing(x, tier);
+                        let heavy = u.heavy_landing;
+                        let critical = u.critical_arrival;
+                        u.critical_arrival = false;
+                        self.meteor_landing(x, tier, heavy);
+                        if critical {
+                            self.cast_on_landing(i);
+                        }
                     } else {
                         self.bursts.push(Burst {
                             x,
@@ -981,7 +1027,7 @@ impl Battle {
             }
 
             let mut hit = |t: &mut Unit| {
-                let armor = if affix & 16 != 0 || k == Ranger {
+                let armor = if affix & 16 != 0 || k == Ranger || t.armor_break > 0 {
                     0.
                 } else {
                     t.kind.stats().armor * t.quality
@@ -1007,7 +1053,12 @@ impl Battle {
                         }
                     }
                 }
-                t.hp -= damage * if t.crystal.is_some() { 0.4 } else { 1. };
+                t.hp -= damage
+                    * if t.crystal.is_some() && t.armor_break == 0 {
+                        0.4
+                    } else {
+                        1.
+                    };
                 if damage > 0. {
                     t.energy = (t.energy + 3.).min(100.);
                 }

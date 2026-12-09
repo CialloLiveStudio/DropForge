@@ -6,16 +6,18 @@ const MAGNETIC_MODE := 11
 const TACTICAL_METEOR := 2
 const FONT = preload("res://assets/DropForgeSansSC.ttf")
 const PAPER := Color("#F5F2E8")
-const MINT := Color("#3DF5C8")
-const INK := Color("#071619")
+const MINT := Color("#00F0FF")
+const INK := Color("#0B0E1D")
 const PANEL := Color("#0F2A2F")
 const STEEL := Color("#829187")
 const ORANGE := Color("#FF8A2B")
-const GOLD := Color("#FFD875")
+const GOLD := Color("#FCEE0A")
 const TIERS := [PAPER,Color("#62bcff"),Color("#d99aff"),GOLD]
 var host
-const ART := "res://assets/art_v21/"
-const RED := Color("#FF3B5C")
+const ART := "res://assets/art_v30/"
+const CORES := ["prop_core_sandevistan","prop_core_nanosplit","prop_core_blackwall","prop_core_gorilla"]
+const ICE := ["prop_ice_bomb","prop_ice_lock","prop_em_well"]
+const RED := Color("#FF0055")
 const BRASS := Color("#D9B36C")
 const SPOTLIGHT := -11
 const CHEVRON_HITS := -10
@@ -26,7 +28,7 @@ static var textures:Dictionary[String,Texture2D]={}
 
 func tex(key:String)->Texture2D:
 	if not textures.has(key):
-		textures[key]=load(ART+key+".png")
+		textures[key]=load(("res://assets/art_v21/" if key in ["prop_ball_chrome","prop_siege_crystal"] else ART)+key+".png")
 	return textures[key]
 
 func stamp(key:String,center:Vector2,dimensions:Vector2,tint:=Color.WHITE)->void:

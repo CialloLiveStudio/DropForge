@@ -1,5 +1,7 @@
 //! Deterministic, renderer-independent DropForge simulation.
 mod battle;
+mod cyber;
+pub use cyber::*;
 mod forge;
 mod game;
 pub mod pilot;

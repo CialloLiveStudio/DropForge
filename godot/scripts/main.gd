@@ -10,6 +10,15 @@ var play:=Dynamic.new()
 var hud:=Hud.new()
 var combat_fx:=preload("res://scripts/ultimate_fx.gd").new()
 var audio:=Audio.new()
+var cyber:=PackedInt32Array()
+var field:=PackedFloat32Array()
+var rewards:=PackedInt32Array()
+var impact:=ColorRect.new()
+var glitch:=ShaderMaterial.new()
+var glitch_left:=0.0
+var flash_frames:=0
+var impact_cooldown:=0.0
+var heartbeat_left:=0.0
 var table:Dictionary
 var data:=PackedFloat32Array()
 var installed:=PackedInt32Array()
@@ -59,6 +68,13 @@ func _ready()->void:
 		$CabinetMount.add_child(layer)
 	combat_fx.z_index=4
 	hud.z_index=8
+	glitch.shader=preload("res://shaders/glitch_chroma.gdshader")
+	impact.material=glitch
+	impact.size=Vector2(720,1040)
+	impact.z_index=7
+	impact.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	impact.hide()
+	$CabinetMount.add_child(impact)
 	add_child(audio)
 	if OS.has_feature("web") and OS.get_cmdline_user_args().has("--showcase"):
 		manual=true
@@ -72,6 +88,12 @@ func restart()->void:
 	stop_left=0.0
 	shake_left=0.0
 	$CabinetMount.position=Vector2.ZERO
+	play.trail.reset()
+	play.breach_frame.fill(-100)
+	play.last_whoosh=-60
+	glitch_left=0
+	impact_cooldown=0
+	impact.hide()
 	play.tails.clear()
 	play.death_frames.clear()
 	dragging=false
@@ -80,19 +102,57 @@ func restart()->void:
 
 func refresh(rebuild:bool=false)->void:
 	data=bridge.snapshot()
+	cyber=bridge.cyber_state()
+	field=bridge.cyber_field()
 	if rebuild:
 		var j:=17+int(data[11])*9+12
 		installed.clear()
 		for i in 4: installed.append(int(data[j+i*6]))
 		cabinet.install(installed)
-	if int(data[1])==1: offers=bridge.options()
+	if int(data[1])==1:
+		offers=bridge.options()
+		rewards=bridge.cyber_rewards()
 	play.update_effects()
 	play.queue_redraw()
 	hud.queue_redraw()
 	combat_fx.sync()
 
+func ball_core(i:int)->int:
+	return cyber[16+cyber[13]+8*i]
+
+func trigger_impact()->void:
+	if impact_cooldown>0:return
+	impact_cooldown=0.8
+	glitch_left=0.08
+	flash_frames=2
+	glitch.set_shader_parameter("flash",true)
+	glitch.set_shader_parameter("strength",1.0)
+	impact.show()
+
+func advance_fx(delta:float)->void:
+	play.trail.advance(delta)
+	impact_cooldown=maxf(0,impact_cooldown-delta)
+	if glitch_left>0:
+		glitch_left=maxf(0,glitch_left-delta)
+		flash_frames=maxi(0,flash_frames-1)
+		glitch.set_shader_parameter("flash",flash_frames>0)
+		glitch.set_shader_parameter("strength",glitch_left/0.08)
+		impact.visible=glitch_left>0
+
+func cyber_cues(cues:int)->void:
+	for i in 6:
+		if cues & (2<<(22+i)):
+			if i!=2:trigger_impact()
+			audio.play_cue(["Defuse","IceGlitch","IceGlitch","Barrage","Shock","Pulse"][i])
+			if i<2:play.breach(i)
+
 func _process(delta:float)->void:
 	if manual:return
+	advance_fx(delta)
+	heartbeat_left=maxf(0,heartbeat_left-delta)
+	if int(data[1])==0 and cyber[7] and heartbeat_left<=0:
+		audio.play_cue("Heartbeat")
+		heartbeat_left=0.54 if cyber[8] else 0.72
 	shake_left=maxf(0,shake_left-delta)
 	var t:=0.15-shake_left
 	$CabinetMount.position=Vector2(cos(t*154),sin(t*122)) * 3.4 * pow(shake_left/0.15,2)
@@ -106,6 +166,7 @@ func _process(delta:float)->void:
 	var cues:=bridge.step(delta,left,right,plunger,Input.is_key_pressed(KEY_W),drag_power if dragging else -1.0)
 	if cues==0:return
 	space_pressed=false
+	cyber_cues(cues)
 	const SOUNDS:=["Plunge","Clack","Pop","Ramp","Orbit","Barrage","Multi","Drain","Skill","Sling","Charge","Pulse","Drop","Meteor","Spinner","Kickback","Alarm","Shock","MeteorImpact","Chevron","Surge","BallReady"]
 	if cues&((2<<5)|(2<<13)|(2<<17)|(2<<18)|(2<<20)):
 		stop_left=0.035

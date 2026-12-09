@@ -273,6 +273,7 @@ fn perf_smoke() {
     let mut g = Game::new(11);
     let mut buf = vec![];
     let mut elapsed = std::time::Duration::ZERO;
+    let mut cyber = Vec::new();
     for frame in 0..1000 {
         while g.balls.len() < 3 {
             let b = g.fresh();
@@ -356,7 +357,9 @@ fn perf_smoke() {
             ..Input::default()
         });
         g.pack(&mut buf);
-        std::hint::black_box(&buf);
+        g.pack_cyber_state(&mut cyber);
+        g.pack_cyber_field(&mut buf);
+        std::hint::black_box((&buf, &cyber));
         elapsed += now.elapsed();
         assert_eq!(g.phase, Phase::Battle);
     }

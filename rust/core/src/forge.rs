@@ -1,3 +1,4 @@
+use crate::{CoreType, IceKind};
 use serde::Serialize;
 use std::ops::{Add, Mul, Sub};
 
@@ -197,6 +198,8 @@ pub enum Hit {
     Eject,
     SwivelFire,
     Crystal(usize),
+    Ice(IceKind),
+    FlipperTouch,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
 pub struct Input {
@@ -209,6 +212,13 @@ pub struct Input {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Ball {
+    pub core: CoreType,
+    /// Free timed balls operate toys but cannot be spent as launch ammunition.
+    pub support: bool,
+    pub toy_hits: u8,
+    pub streak: u8,
+    pub ice_mask: u8,
+    overlap: u16,
     pub return_contact: bool,
     pub id: u32,
     pub points: u16,
@@ -245,6 +255,12 @@ impl Ball {
     pub fn new(id: u32) -> Self {
         Self {
             id,
+            core: CoreType::NanoSplit,
+            support: false,
+            toy_hits: 0,
+            streak: 0,
+            ice_mask: 0,
+            overlap: 0,
             return_contact: false,
             hardware: [0; 4],
             points: 0,
@@ -290,6 +306,13 @@ impl Ball {
         let across = (self.p.x - left.x) / (right.x - left.x);
         across >= 0. && self.p.y >= left.y + across * (right.y - left.y)
     }
+    pub fn radius(&self) -> f32 {
+        if self.support && self.core == CoreType::NanoSplit {
+            RADIUS * 0.62
+        } else {
+            RADIUS
+        }
+    }
     pub fn gravity(&self) -> f32 {
         [1., 1.08, 1.16, 1.26][self.tier() - 1]
     }
@@ -328,7 +351,10 @@ impl Ball {
     pub fn fire_swivel(&mut self) {
         let a = swivel_angle(self.swivel_clock);
         let direction = vec2(a.cos(), a.sin());
-        self.free(SWIVEL + direction * 24., direction * 1160.);
+        self.free(
+            SWIVEL + direction * 24.,
+            direction * (1160. * self.core.speed() / self.core.mass()),
+        );
     }
     fn guided(&mut self, hits: &mut Vec<Hit>) {
         if matches!(self.mode, Mode::Ready | Mode::Deployed) {
@@ -365,7 +391,12 @@ impl Ball {
         }
         if self.mode == Mode::Saucer {
             if self.timer >= 192 {
-                self.free(SAUCER + vec2(-19., -9.), vec2(-315., -180.));
+                // A sweeping ejector avoids a closed saucer/bumper orbit on slow heavy cores.
+                let phase = f32::from(self.swivel_clock % 311) / 311.;
+                self.free(
+                    SAUCER + vec2(-19., -9.),
+                    vec2(-260. - 120. * phase, -70. - 220. * phase),
+                );
                 hits.push(Hit::SaucerReward);
             }
             return;
@@ -379,7 +410,7 @@ impl Ball {
         let (nodes, ticks) = match self.mode {
             Mode::Launch => (
                 launch_nodes(self.start, self.launch_lane, self.compression),
-                (186. - 54. * self.compression * self.compression) as u16,
+                ((186. - 54. * self.compression * self.compression) / self.core.speed()) as u16,
             ),
             Mode::Ramp => {
                 let mut path = WIRE;
@@ -439,7 +470,7 @@ impl Ball {
                 self.vel = vec2(
                     [22., -42., -24.][self.launch_lane] + phase,
                     95. + 85. * self.compression,
-                );
+                ) * self.core.speed();
             }
             self.free(self.p, self.vel);
         }
@@ -465,6 +496,16 @@ impl Ball {
         self.debounce = self.debounce.saturating_sub(1);
         self.sling_delay = self.sling_delay.saturating_sub(1);
         self.vel.y += GRAVITY * self.gravity() * DT;
+        let ball_radius = self.radius();
+        let ghost = self.core == CoreType::BlackwallGhost;
+        if self.ice_mask & IceKind::EmGravityWell.bit() != 0 {
+            let pull = IceKind::EmGravityWell.center() - self.p;
+            let distance = pull.len();
+            if distance < 102. {
+                let pulse = 1. + 0.3 * (f32::from(self.swivel_clock) * 0.04).sin();
+                self.vel = self.vel + pull.unit() * (720. * pulse * (1. - distance / 102.) * DT);
+            }
+        }
         let mut time = 0.;
         // Consume only certified clear flight. In a contact jam discard leftover time.
         for _ in 0..10 {
@@ -475,18 +516,25 @@ impl Ball {
             let motion = self.vel * rem;
             let mut best = Contact::default();
             if self.vel.y > 0. && self.p.x > 370. {
-                best.segment(self.p, motion, GATE[0], GATE[1], RADIUS + 1., Surface::Wall);
+                best.segment(
+                    self.p,
+                    motion,
+                    GATE[0],
+                    GATE[1],
+                    ball_radius + 1.,
+                    Surface::Wall,
+                );
             }
             best.segment(
                 self.p,
                 motion,
                 HINGE,
                 gate_tip(self.gate_angle),
-                RADIUS + 2.,
+                ball_radius + 2.,
                 Surface::Diverter,
             );
             if self.post {
-                best.segment(self.p, motion, POST, POST, RADIUS + 8., Surface::Post);
+                best.segment(self.p, motion, POST, POST, ball_radius + 8., Surface::Post);
             }
             for (segments, surface) in [
                 (WALLS, Surface::Wall),
@@ -494,7 +542,7 @@ impl Ball {
                 (SPLITTER, Surface::Wall),
             ] {
                 for &(a, b) in segments {
-                    best.segment(self.p, motion, a, b, RADIUS + 1.5, surface);
+                    best.segment(self.p, motion, a, b, ball_radius + 1.5, surface);
                 }
             }
             for mut tri in SLINGS {
@@ -505,41 +553,95 @@ impl Ball {
                         motion,
                         tri[edge],
                         tri[(edge + 1) % 3],
-                        RADIUS + 1.,
+                        ball_radius + 1.,
                         Surface::Sling,
                     );
                 }
             }
-            for (i, &p) in POPS.iter().enumerate() {
-                best.segment(
-                    self.p,
-                    motion,
-                    p,
-                    p,
-                    RADIUS + [15., 13., 17.][self.hardware[0] as usize],
-                    Surface::Pop(i),
-                );
-            }
-            for (i, &p) in DROPS.iter().enumerate() {
-                if !dropped[i] {
+            if !ghost {
+                for node in IceKind::ALL {
+                    if (self.p - node.center()).len() > node.radius() + 1. {
+                        self.overlap &= !(64 << node as u8);
+                    }
+                    if self.ice_mask & node.bit() != 0 {
+                        best.segment(
+                            self.p,
+                            motion,
+                            node.center(),
+                            node.center(),
+                            node.radius(),
+                            Surface::Ice(node),
+                        );
+                    }
+                }
+                for (i, &p) in POPS.iter().enumerate() {
                     best.segment(
                         self.p,
                         motion,
-                        p - vec2(5. + self.hardware[2] as f32, 4.),
-                        p + vec2(5. + self.hardware[2] as f32, 4.),
-                        RADIUS + 2.,
-                        Surface::Drop(i),
+                        p,
+                        p,
+                        ball_radius + [15., 13., 17.][self.hardware[0] as usize],
+                        Surface::Pop(i),
                     );
+                }
+                for (i, &p) in DROPS.iter().enumerate() {
+                    if !dropped[i] {
+                        best.segment(
+                            self.p,
+                            motion,
+                            p - vec2(5. + self.hardware[2] as f32, 4.),
+                            p + vec2(5. + self.hardware[2] as f32, 4.),
+                            ball_radius + 2.,
+                            Surface::Drop(i),
+                        );
+                    }
                 }
             }
             for i in 0..3 {
                 let lift = old[i] + (new[i] - old[i]) * time / DT;
-                if let Some(c) = flipper_contact(i, self.p, motion, lift, new[i]) {
+                if let Some(c) = flipper_contact(i, self.p, motion, lift, new[i], ball_radius) {
                     best.take(c);
                 }
             }
             let prev = self.p;
             self.p = self.p + motion * best.t.min(1.);
+            if ghost {
+                let mut entered = |bit: u16, at: Vec2, reach: f32, hit: Hit| {
+                    if self.overlap & bit == 0
+                        && distance_to_segment(at, prev, self.p).len() <= reach
+                    {
+                        hits.push(hit);
+                    }
+                    if (self.p - at).len() <= reach {
+                        self.overlap |= bit;
+                    } else {
+                        self.overlap &= !bit;
+                    }
+                };
+                for (i, at) in POPS.into_iter().enumerate() {
+                    entered(
+                        1 << i,
+                        at,
+                        ball_radius + [15., 13., 17.][self.hardware[0] as usize],
+                        Hit::Pop(i),
+                    );
+                }
+                for (i, at) in DROPS.into_iter().enumerate() {
+                    if !dropped[i] {
+                        entered(8 << i, at, ball_radius + 7., Hit::Drop(i));
+                    }
+                }
+                for node in IceKind::ALL {
+                    if self.ice_mask & node.bit() != 0 {
+                        entered(
+                            64 << node as u8,
+                            node.center(),
+                            node.radius(),
+                            Hit::Ice(node),
+                        );
+                    }
+                }
+            }
             // Direction-sensitive mouths; detect crossings along each clear flight segment.
             if self.p.y < prev.y {
                 for (i, &arrow) in CHEVRONS.iter().enumerate() {
@@ -567,16 +669,18 @@ impl Ball {
                 }
             }
             let offset = distance_to_segment(POD, prev, self.p);
-            if offset.len() <= POD_MOUTH && self.pips == 3 {
+            if offset.len() <= POD_MOUTH && self.pips >= 3 {
                 self.p = POD;
                 hits.push(Hit::Meteor);
                 break;
             }
-            if self.pips == 3 && offset.len() <= POD_MOUTH + POD_FIELD {
+            if self.pips >= 3 && offset.len() <= POD_MOUTH + POD_FIELD {
                 self.p = POD - offset;
                 self.track(Mode::Magnetic);
                 // A captured prism ball completes its trip even if its shadow expires.
-                self.shadow = 0;
+                if !self.support {
+                    self.shadow = 0;
+                }
                 break;
             }
             if distance_to_segment(SAUCER, prev, self.p).len() < 13. {
@@ -597,7 +701,8 @@ impl Ball {
             }
             // The rail lip is pitched toward an early left shot. Cross its front face.
             let lip_y = |p: Vec2| vec2(p.x, p.y + (p.x - RAMP.x) * 3. / 14.);
-            if crosses(lip_y(prev), lip_y(self.p), RAMP, 14., true)
+            if self.ice_mask & IceKind::RampIceLock.bit() == 0
+                && crosses(lip_y(prev), lip_y(self.p), RAMP, 14., true)
                 && self.vel.y < -250.
                 && self.vel.x <= -0.18 * self.vel.y
             {
@@ -605,7 +710,8 @@ impl Ball {
                 hits.push(Hit::Ramp);
                 break;
             }
-            if self.hardware[1] != 0
+            if self.ice_mask & IceKind::RampIceLock.bit() == 0
+                && self.hardware[1] != 0
                 && self.vel.y >= -480.
                 && self.hit_delay == 0
                 && distance_to_segment(RAMP, prev, self.p).len() < 18.
@@ -633,9 +739,10 @@ impl Ball {
             let mut restitution = 0.63;
             match best.surface {
                 Surface::Flip(i) => {
+                    hits.push(Hit::FlipperTouch);
                     self.return_contact |= i < 2;
                     let omega = (new[i] - old[i]) * (if i == 0 { -1.02 } else { 1.02 }) / DT;
-                    surface_v = (self.p - best.normal * RADIUS - PIVOTS[i]).perp() * omega;
+                    surface_v = (self.p - best.normal * ball_radius - PIVOTS[i]).perp() * omega;
                     // The rubber near a fully raised pivot beds a slow ball into the cradle.
                     // A falling bat or a nudge immediately releases the catch.
                     if old[i] == 1.
@@ -660,7 +767,8 @@ impl Ball {
                         hits.push(Hit::Flip(i));
                         if best.normal.y < -0.4 {
                             let radius =
-                                (self.p - best.normal * (RADIUS + FLIP_RADIUS) - PIVOTS[i]).len();
+                                (self.p - best.normal * (ball_radius + FLIP_RADIUS) - PIVOTS[i])
+                                    .len();
                             let ratio = (radius / LENGTH[i]).clamp(0., 1.);
                             let side = if i == 0 { 1. } else { -1. };
                             let clearance = if i == 1 {
@@ -689,7 +797,8 @@ impl Ball {
                                 } else {
                                     1.
                                 };
-                            self.vel = vec2(angle.sin(), -angle.cos()) * speed;
+                            self.vel = vec2(angle.sin(), -angle.cos())
+                                * (speed * self.core.speed() / self.core.mass());
                             continue;
                         }
                     }
@@ -697,7 +806,7 @@ impl Ball {
                 Surface::Sling => {
                     if self.sling_delay == 0 {
                         surface_v = best.normal * 100.;
-                        hits.push(Hit::Sling(self.p - best.normal * RADIUS));
+                        hits.push(Hit::Sling(self.p - best.normal * ball_radius));
                         self.sling_delay = 36;
                     }
                 }
@@ -725,14 +834,23 @@ impl Ball {
                                 } else {
                                     (i + 2) % 3
                                 };
-                                self.vel = (POPS[next] - self.p).unit() * 560.;
+                                self.vel = (POPS[next] - self.p).unit()
+                                    * (560. * self.core.speed() / self.core.mass());
                             } else {
-                                self.vel = (center - self.p).unit() * 650.;
+                                self.vel = (center - self.p).unit()
+                                    * (650. * self.core.speed() / self.core.mass());
                             }
                             continue;
                         }
                     }
                     restitution = 0.92;
+                }
+                Surface::Ice(node) => {
+                    let bit = 64 << node as u8;
+                    if self.overlap & bit == 0 {
+                        hits.push(Hit::Ice(node));
+                        self.overlap |= bit;
+                    }
                 }
                 Surface::Drop(i) => hits.push(Hit::Drop(i)),
                 Surface::Post => {
@@ -754,11 +872,15 @@ impl Ball {
                 Surface::Guide => self.return_contact = true,
                 Surface::Diverter | Surface::Wall => {}
             }
-            let inward = (self.vel - surface_v).dot(best.normal).min(0.);
-            self.vel = self.vel - best.normal * ((1. + restitution) * inward);
+            let inward = (self.vel - surface_v * (self.core.speed() / self.core.mass()))
+                .dot(best.normal)
+                .min(0.);
+            self.vel =
+                self.vel - best.normal * ((1. + restitution * self.core.restitution()) * inward);
             let speed = self.vel.len();
-            if speed > 1500. {
-                self.vel = self.vel * (1500. / speed);
+            let limit = 1500. * self.core.speed();
+            if speed > limit {
+                self.vel = self.vel * (limit / speed);
             }
         }
         // A contact jam may exhaust the solver budget while a bat is still rotating.
@@ -766,7 +888,7 @@ impl Ball {
         for (i, &lift) in new.iter().enumerate() {
             if lift != old[i] {
                 let offset = distance_to_segment(self.p, PIVOTS[i], tip(i, lift));
-                let penetration = RADIUS + FLIP_RADIUS - offset.len();
+                let penetration = ball_radius + FLIP_RADIUS - offset.len();
                 if penetration > 0. {
                     self.p = self.p + offset.unit() * (penetration + SKIN);
                 }
@@ -807,6 +929,7 @@ pub fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
 }
 #[derive(Clone, Copy)]
 enum Surface {
+    Ice(IceKind),
     Guide,
     Post,
     Diverter,
@@ -902,9 +1025,16 @@ impl Contact {
 }
 // Conservative advancement against the actual rotating capsule. The distance
 // function is Lipschitz with bound |ball travel| + tip arc length over the interval.
-fn flipper_contact(i: usize, p: Vec2, d: Vec2, start: f32, end: f32) -> Option<Contact> {
+fn flipper_contact(
+    i: usize,
+    p: Vec2,
+    d: Vec2,
+    start: f32,
+    end: f32,
+    ball_radius: f32,
+) -> Option<Contact> {
     let pivot = PIVOTS[i];
-    let radius = RADIUS + FLIP_RADIUS;
+    let radius = ball_radius + FLIP_RADIUS;
     if distance_to_segment(pivot, p, p + d).len() > LENGTH[i] + radius + SKIN {
         return None;
     }

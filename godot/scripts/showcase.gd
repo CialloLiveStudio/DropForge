@@ -1,12 +1,12 @@
 extends SceneTree
 
 const MAIN=preload("res://scenes/main.tscn")
-const OUTPUT:="res://../target/showcase_v21"
+const OUTPUT:="res://../target/showcase_v30"
 const FILES:=[
-	"01_painted_cabinet_overview.png",
-	"02_animated_clash_closeup.png",
-	"03_deep_strike_and_shatter.png",
-	"04_flag5_boss_animated_ult.png",
+	"01_edgerunner_cabinet_overview.png",
+	"02_sandevistan_and_cyberpsychosis.png",
+	"03_ice_breach_and_overdrive_stack.png",
+	"04_cyberware_modal_and_adam_boss.png",
 ]
 
 func _initialize()->void:
@@ -31,39 +31,21 @@ static func replay(game:Node)->void:
 	if not OS.has_feature("web") and DirAccess.make_dir_recursive_absolute(dir)!=OK:
 		tree.quit(1)
 		return
-	var gallery:=preload("res://scripts/showcase_gallery.gd").new()
-	gallery.host=game
-	game.add_child(gallery)
-	gallery.z_index=12
 	for index in FILES.size():
-		gallery.reset()
-		game.play.death_frames.clear()
-		game.bridge.showcase_scene([12,14,13,15][index])
+		game.restart()
+		game.bridge.showcase_scene(16+index)
 		game.refresh(true)
-		if index==3:
-			for tick in 5:game.bridge.step(1.0/60,false,false,false,false,-1.0)
-			game.refresh()
-		if index==2:
-			# Advance the real deep-strike fixture until a death is visible.
-			for tick in 360:
-				game.bridge.step(1.0/60,false,false,false,false,-1.0)
+		if index in [1,2]:
+			for tick in (32 if index==1 else 10):
+				game.advance_fx(1.0/60)
+				var cues:int=game.bridge.step(1.0/60,false,false,false,false,-1.)
+				game.cyber_cues(cues)
 				game.refresh()
-				var events:int=game.forge_offset(game.data)+5+6*int(game.data[12])
-				var shattered:=false
-				for i in int(game.data[events]):
-					var e:=events+1+5*i
-					if int(game.data[e])==3 and game.data[e+4]>=14:
-						await gallery.shatter_detail(game.data[e+3])
-						shattered=true
-						break
-				if shattered:break
-			if not gallery.enlargement.visible:
-				push_error("Deep strike replay did not reach a death")
+				if index==2 and game.cyber[11]>0 and game.glitch_left>0:break
+			if (index==1 and game.cyber[5]!=5) or (index==2 and (game.cyber[11]<=0 or game.glitch_left<=0)):
+				push_error("Showcase fixture missed its capture condition")
 				tree.quit(1)
 				return
-			game.bridge.showcase_scene(13)
-			game.refresh(true)
-		await gallery.present(index)
 		if not await capture(tree,dir,index,int(game.data[0])):
 			tree.quit(1)
 			return

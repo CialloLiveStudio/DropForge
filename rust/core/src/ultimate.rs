@@ -62,9 +62,20 @@ impl Battle {
             })
             .map(|(i, _)| i)
     }
-    pub(crate) fn meteor_landing(&mut self, x: f32, tier: u8) {
+    pub(crate) fn arrival_target(&self, kind: Ultimate, critical: bool) -> Option<usize> {
+        if critical
+            && let Some(i) = self
+                .units
+                .iter()
+                .position(|u| u.ultimate == kind && u.star > 0 && u.hp > 0.)
+        {
+            return Some(i);
+        }
+        self.merge_target(kind)
+    }
+    pub(crate) fn meteor_landing(&mut self, x: f32, tier: u8, heavy: bool) {
         let screen = crate::field_x(x);
-        if screen < 240. {
+        if screen < 240. && !heavy {
             return;
         }
         let (radius, damage, stun) = if screen > 480. {
@@ -72,6 +83,9 @@ impl Battle {
         } else {
             (64., 40., 60)
         };
+        let scale = if heavy { 2. } else { 1. };
+        let radius = radius * scale;
+        let damage = damage * scale;
         self.meteor_impact = true;
         self.blast(x, radius, damage * f32::from(tier.max(1)), 0);
         for e in self
@@ -80,7 +94,7 @@ impl Battle {
             .filter(|e| !e.ally && (e.x - x).abs() <= radius)
         {
             e.stun = e.stun.max(stun);
-            e.x = (e.x + 18.).min(OUTPOST);
+            e.x = (e.x + 18. * scale).min(OUTPOST);
         }
     }
     pub(crate) fn resolve_arrivals(&mut self) {
@@ -96,7 +110,7 @@ impl Battle {
                 if crate::field_x(arrival.x) < 240. {
                     arrival.shield = 120;
                 }
-                self.meteor_landing(arrival.x, arrival.tier);
+                self.meteor_landing(arrival.x, arrival.tier, arrival.heavy_landing);
                 if arrival.drop == DropKind::Super {
                     arrival.frenzy = 300;
                 }
@@ -111,19 +125,22 @@ impl Battle {
                 }
                 continue;
             }
-            if let Some(j) = self.merge_target(arrival.ultimate) {
+            let critical = arrival.critical_arrival;
+            let landed = if let Some(j) = self.arrival_target(arrival.ultimate, critical) {
                 let u = &mut self.units[j];
                 self.merges.push((arrival.x, u.x));
                 u.shield = u.shield.max(arrival.shield);
                 if u.star < 3 {
-                    let scale = if u.star == 1 { 1.5 } else { 2.15 / 1.5 };
-                    u.star += 1;
+                    let old = u.star;
+                    u.star = (old + if critical { 2 } else { 1 }).min(3);
+                    let ranks = [0., 1., 1.5, 2.15];
+                    let scale = ranks[u.star as usize] / ranks[old as usize];
                     u.atk *= scale;
                     u.max_hp *= scale;
                     u.hp = u.max_hp;
                     u.ascension = 60;
                     u.overcharged = false;
-                    self.star_ups += 1;
+                    self.star_ups += u32::from(u.star - old);
                 } else {
                     u.energy = 100.;
                     u.ascension = 60;
@@ -133,10 +150,28 @@ impl Battle {
                         h.hp = (h.hp + h.max_hp * 0.35).min(h.max_hp);
                     }
                 }
+                j
             } else {
+                arrival.critical_arrival = false;
                 self.units.push(arrival);
+                self.units.len() - 1
+            };
+            if critical {
+                self.cast_on_landing(landed);
             }
         }
+    }
+    pub(crate) fn cast_on_landing(&mut self, i: usize) {
+        let aim = if self.units[i].ultimate == Ultimate::Dome {
+            self.clash()
+        } else {
+            self.densest()
+        };
+        let hero = &mut self.units[i];
+        hero.aim = aim;
+        hero.charge = 0;
+        hero.energy = 0.;
+        self.cast(i);
     }
     pub(crate) fn hero_step(&mut self, i: usize) -> bool {
         let u = &mut self.units[i];

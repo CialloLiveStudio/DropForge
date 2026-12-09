@@ -21,8 +21,8 @@ fn swinging_flippers_stop_1536_high_speed_multi_angle_shots() {
             a[i] = lift;
             let mut b = a;
             b[i] = finish;
-            let hit =
-                flipper_contact(i, start, travel, lift, finish).expect("missed incoming ball");
+            let hit = flipper_contact(i, start, travel, lift, finish, RADIUS)
+                .expect("missed incoming ball");
             assert!((hit.t - 0.42).abs() < 0.06 && hit.normal.dot(normal) > 0.98);
             ball.step(a, b, false, [false; 3], 0, &mut vec![]);
             let axis_end = (tip(i, finish) - pivot).unit();
